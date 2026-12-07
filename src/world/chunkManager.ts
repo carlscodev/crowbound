@@ -1,0 +1,302 @@
+import {
+  CHUNK_SIZE,
+  MAX_CACHED_CHUNKS,
+  PropKind,
+  TileKind,
+} from '../core/constants.ts';
+import {
+  chunkKey,
+  generateChunk,
+  tileToChunk,
+  tileToLocal,
+  type WorldChunk,
+} from './chunkGenerator.ts';
+
+export interface TileSample {
+  wx: number;
+  wy: number;
+  tile: TileKind;
+  elevation: number;
+  shoreDist: number;
+  prop: PropKind;
+  charges: number;
+}
+
+export interface PropTarget {
+  wx: number;
+  wy: number;
+  prop: PropKind;
+}
+
+export class ChunkManager {
+  readonly seed: number;
+  private readonly chunks = new Map<string, WorldChunk>();
+  private readonly depletedOverrides = new Map<string, { charges: number; regenTick: number }>();
+
+  constructor(seed: number) {
+    this.seed = seed >>> 0;
+  }
+
+  clear(): void {
+    this.chunks.clear();
+    this.depletedOverrides.clear();
+  }
+
+  serializeOverrides(): Array<[string, { charges: number; regenTick: number }]> {
+    return Array.from(this.depletedOverrides.entries());
+  }
+
+  deserializeOverrides(entries: Array<[string, { charges: number; regenTick: number }]>): void {
+    this.depletedOverrides.clear();
+    for (const [k, v] of entries) {
+      this.depletedOverrides.set(k, { charges: v.charges, regenTick: v.regenTick });
+    }
+    for (const chunk of this.chunks.values()) {
+      this.applyOverridesToChunk(chunk);
+    }
+  }
+
+  getCachedCount(): number {
+    return this.chunks.size;
+  }
+
+  getLoadedChunks(): IterableIterator<WorldChunk> {
+    return this.chunks.values();
+  }
+
+  getChunk(cx: number, cy: number, currentTick = 0): WorldChunk {
+    const key = chunkKey(cx, cy);
+    const existing = this.chunks.get(key);
+    if (existing) {
+      existing.lastTouchedTick = currentTick;
+      return existing;
+    }
+
+    const chunk = generateChunk(this.seed, cx, cy, currentTick);
+    this.applyOverridesToChunk(chunk);
+    this.chunks.set(key, chunk);
+    this.evictIfNeeded();
+    return chunk;
+  }
+
+  ensureRegion(centerWorldX: number, centerWorldY: number, radiusChunks: number, currentTick: number): void {
+    const centerCx = tileToChunk(Math.floor(centerWorldX));
+    const centerCy = tileToChunk(Math.floor(centerWorldY));
+    for (let dy = -radiusChunks; dy <= radiusChunks; dy++) {
+      for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
+        this.getChunk(centerCx + dx, centerCy + dy, currentTick);
+      }
+    }
+  }
+
+  private evictIfNeeded(): void {
+    while (this.chunks.size > MAX_CACHED_CHUNKS) {
+      let oldestKey: string | null = null;
+      let oldestTick = Number.POSITIVE_INFINITY;
+      for (const [k, c] of this.chunks.entries()) {
+        // Keep origin chunk (0,0) resident when possible
+        const penalty = Math.abs(c.cx) <= 1 && Math.abs(c.cy) <= 1 ? 500 : 0;
+        const score = c.lastTouchedTick + penalty;
+        if (score < oldestTick) {
+          oldestTick = score;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey === null) break;
+      this.chunks.delete(oldestKey);
+    }
+  }
+
+  private overrideKey(wx: number, wy: number): string {
+    return `${wx},${wy}`;
+  }
+
+  private applyOverridesToChunk(chunk: WorldChunk): void {
+    const baseX = chunk.cx * CHUNK_SIZE;
+    const baseY = chunk.cy * CHUNK_SIZE;
+    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const key = this.overrideKey(baseX + lx, baseY + ly);
+        const ov = this.depletedOverrides.get(key);
+        if (!ov) continue;
+        const idx = ly * CHUNK_SIZE + lx;
+        chunk.propCharges[idx] = ov.charges;
+        if (ov.charges === 0) {
+          const p = chunk.props[idx] ?? PropKind.None;
+          if (p === PropKind.OakTree || p === PropKind.PineTree || p === PropKind.BirchTree) {
+            chunk.props[idx] = PropKind.Stump;
+          } else if (p === PropKind.RockOutcrop || p === PropKind.BerryBush) {
+            chunk.props[idx] = PropKind.None;
+          }
+        }
+      }
+    }
+  }
+
+  sampleTile(wx: number, wy: number, currentTick = 0): TileSample {
+    const tx = Math.floor(wx);
+    const ty = Math.floor(wy);
+    const cx = tileToChunk(tx);
+    const cy = tileToChunk(ty);
+    const lx = tileToLocal(tx);
+    const ly = tileToLocal(ty);
+    const chunk = this.getChunk(cx, cy, currentTick);
+    const idx = ly * CHUNK_SIZE + lx;
+    return {
+      wx: tx,
+      wy: ty,
+      tile: (chunk.tiles[idx] ?? TileKind.Grass) as TileKind,
+      elevation: chunk.elevation[idx] ?? 1,
+      shoreDist: chunk.shoreDist[idx] ?? 0,
+      prop: (chunk.props[idx] ?? PropKind.None) as PropKind,
+      charges: chunk.propCharges[idx] ?? 0,
+    };
+  }
+
+  isWalkable(wx: number, wy: number, currentTick = 0): boolean {
+    const s = this.sampleTile(wx, wy, currentTick);
+    return (
+      s.tile !== TileKind.DeepWater &&
+      s.tile !== TileKind.ShallowWater &&
+      s.tile !== TileKind.Cliff
+    );
+  }
+
+  isBuildable(wx: number, wy: number, currentTick = 0): boolean {
+    const s = this.sampleTile(wx, wy, currentTick);
+    return (
+      (s.tile === TileKind.Grass || s.tile === TileKind.Meadow || s.tile === TileKind.ForestFloor) &&
+      s.elevation === 1 &&
+      (s.prop === PropKind.None || s.prop === PropKind.Stump)
+    );
+  }
+
+  isWater(wx: number, wy: number, currentTick = 0): boolean {
+    const s = this.sampleTile(wx, wy, currentTick);
+    return s.tile === TileKind.DeepWater || s.tile === TileKind.ShallowWater;
+  }
+
+  harvestProp(wx: number, wy: number, currentTick: number): PropKind {
+    const tx = Math.floor(wx);
+    const ty = Math.floor(wy);
+    const chunk = this.getChunk(tileToChunk(tx), tileToChunk(ty), currentTick);
+    const idx = tileToLocal(ty) * CHUNK_SIZE + tileToLocal(tx);
+    const prop = (chunk.props[idx] ?? PropKind.None) as PropKind;
+    const charges = chunk.propCharges[idx] ?? 0;
+    if (prop === PropKind.None || prop === PropKind.Stump || charges <= 0) {
+      return PropKind.None;
+    }
+
+    const nextCharges = charges - 1;
+    chunk.propCharges[idx] = nextCharges;
+    if (nextCharges === 0) {
+      if (prop === PropKind.OakTree || prop === PropKind.PineTree || prop === PropKind.BirchTree) {
+        chunk.props[idx] = PropKind.Stump;
+      } else {
+        chunk.props[idx] = PropKind.None;
+      }
+    }
+    chunk.dirtyRender = true;
+    this.depletedOverrides.set(this.overrideKey(tx, ty), {
+      charges: nextCharges,
+      regenTick: currentTick + 1800,
+    });
+    return prop;
+  }
+
+  tickEcologyRegeneration(currentTick: number): void {
+    // Slowly regenerate depleted berry bushes and young saplings on a deterministic schedule
+    if (currentTick % 200 !== 0) return;
+    for (const [key, entry] of this.depletedOverrides.entries()) {
+      if (currentTick < entry.regenTick) continue;
+      const parts = key.split(',');
+      const wx = Number(parts[0]);
+      const wy = Number(parts[1]);
+      if (!Number.isFinite(wx) || !Number.isFinite(wy)) {
+        this.depletedOverrides.delete(key);
+        continue;
+      }
+      const chunk = this.chunks.get(chunkKey(tileToChunk(wx), tileToChunk(wy)));
+      if (chunk) {
+        const idx = tileToLocal(wy) * CHUNK_SIZE + tileToLocal(wx);
+        const maxC = chunk.propMaxCharges[idx] ?? 3;
+        const fresh = generateChunk(this.seed, chunk.cx, chunk.cy, currentTick);
+        chunk.props[idx] = fresh.props[idx] ?? PropKind.None;
+        chunk.propCharges[idx] = maxC;
+        chunk.dirtyRender = true;
+      }
+      this.depletedOverrides.delete(key);
+    }
+  }
+
+  findNearestProp(
+    originX: number,
+    originY: number,
+    kinds: readonly PropKind[],
+    searchRadius: number,
+    currentTick: number,
+  ): PropTarget | null {
+    const ox = Math.floor(originX);
+    const oy = Math.floor(originY);
+    let best: PropTarget | null = null;
+    let bestDistSq = Number.POSITIVE_INFINITY;
+
+    for (let dy = -searchRadius; dy <= searchRadius; dy++) {
+      for (let dx = -searchRadius; dx <= searchRadius; dx++) {
+        const distSq = dx * dx + dy * dy;
+        if (distSq > searchRadius * searchRadius || distSq >= bestDistSq) continue;
+        const tx = ox + dx;
+        const ty = oy + dy;
+        const s = this.sampleTile(tx, ty, currentTick);
+        if (s.charges > 0 && kinds.includes(s.prop)) {
+          bestDistSq = distSq;
+          best = { wx: tx + 0.5, wy: ty + 0.5, prop: s.prop };
+        }
+      }
+    }
+    return best;
+  }
+
+  findNearestRiverBank(
+    originX: number,
+    originY: number,
+    searchRadius: number,
+    currentTick: number,
+  ): { wx: number; wy: number; waterX: number; waterY: number } | null {
+    const ox = Math.floor(originX);
+    const oy = Math.floor(originY);
+    let best: { wx: number; wy: number; waterX: number; waterY: number } | null = null;
+    let bestDistSq = Number.POSITIVE_INFINITY;
+
+    for (let dy = -searchRadius; dy <= searchRadius; dy++) {
+      for (let dx = -searchRadius; dx <= searchRadius; dx++) {
+        const distSq = dx * dx + dy * dy;
+        if (distSq > searchRadius * searchRadius || distSq >= bestDistSq) continue;
+        const tx = ox + dx;
+        const ty = oy + dy;
+        const s = this.sampleTile(tx, ty, currentTick);
+        if (s.tile !== TileKind.Sand && s.tile !== TileKind.Grass && s.tile !== TileKind.Meadow) continue;
+
+        const dirs: readonly [number, number][] = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ];
+        for (const [nx, ny] of dirs) {
+          if (this.isWater(tx + nx, ty + ny, currentTick)) {
+            bestDistSq = distSq;
+            best = {
+              wx: tx + 0.5,
+              wy: ty + 0.5,
+              waterX: tx + nx + 0.5,
+              waterY: ty + ny + 0.5,
+            };
+            break;
+          }
+        }
+      }
+    }
+    return best;
+  }
+}

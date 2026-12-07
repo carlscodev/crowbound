@@ -1,0 +1,156 @@
+import { SIM_HZ, SNAPSHOT_INTERVAL_TICKS } from '../core/constants.ts';
+import type { WorkerInMessage, WorkerOutMessage } from '../core/types.ts';
+import { SimEngine } from './simEngine.ts';
+
+let engine: SimEngine | null = null;
+let timerId: ReturnType<typeof setInterval> | null = null;
+let ticksSinceSnapshot = 0;
+
+function post(msg: WorkerOutMessage): void {
+  self.postMessage(msg);
+}
+
+function sendSnapshot(): void {
+  if (!engine) return;
+  post({ type: 'snapshot', snapshot: engine.buildSnapshot() });
+}
+
+function startLoop(): void {
+  if (timerId !== null) clearInterval(timerId);
+  const intervalMs = Math.round(1000 / SIM_HZ);
+
+  timerId = setInterval(() => {
+    if (!engine) return;
+    if (engine.speed <= 0) return;
+
+    const steps = Math.min(4, Math.max(1, Math.floor(engine.speed)));
+    for (let i = 0; i < steps; i++) {
+      engine.step();
+    }
+    ticksSinceSnapshot++;
+    if (ticksSinceSnapshot >= SNAPSHOT_INTERVAL_TICKS) {
+      ticksSinceSnapshot = 0;
+      sendSnapshot();
+    }
+  }, intervalMs);
+}
+
+self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
+  const msg = ev.data;
+  try {
+    switch (msg.type) {
+      case 'init': {
+        engine = new SimEngine(msg.seed);
+        if (msg.savedState) {
+          engine.deserialize(msg.savedState);
+        }
+        startLoop();
+        sendSnapshot();
+        break;
+      }
+      case 'setSpeed': {
+        if (!engine) break;
+        engine.speed = msg.speed;
+        sendSnapshot();
+        break;
+      }
+      case 'setCameraFocus': {
+        if (!engine) break;
+        engine.cameraFocusX = msg.worldX;
+        engine.cameraFocusY = msg.worldY;
+        break;
+      }
+      case 'setMayorPlan': {
+        if (!engine) break;
+        engine.setMayorPlan(msg.plan);
+        sendSnapshot();
+        break;
+      }
+      case 'setTaxRate': {
+        if (!engine) break;
+        engine.setTaxRate(msg.taxRate);
+        sendSnapshot();
+        break;
+      }
+      case 'expandWard': {
+        if (!engine) break;
+        engine.requestWardExpansion();
+        sendSnapshot();
+        break;
+      }
+      case 'giftTribe': {
+        if (!engine) break;
+        engine.sendGiftToTribe(msg.tribeId);
+        sendSnapshot();
+        break;
+      }
+      case 'toggleChosen': {
+        if (!engine) break;
+        engine.toggleChosen(msg.citizenId);
+        sendSnapshot();
+        break;
+      }
+      case 'castChosenPower': {
+        if (!engine) break;
+        engine.castChosenPower(msg.citizenId, msg.power);
+        sendSnapshot();
+        break;
+      }
+      case 'setSettlementReligion': {
+        if (!engine) break;
+        engine.setSettlementReligion(msg.religion);
+        sendSnapshot();
+        break;
+      }
+      case 'launchMineExpedition': {
+        if (!engine) break;
+        engine.launchMineExpedition();
+        sendSnapshot();
+        break;
+      }
+      case 'triggerRaidTest': {
+        if (!engine) break;
+        engine.triggerRaid();
+        sendSnapshot();
+        break;
+      }
+      case 'spawnWaterSplash': {
+        if (!engine) break;
+        engine.spawnWaterSplash(msg.worldX, msg.worldY, msg.strength);
+        break;
+      }
+      case 'applyLlmDirectives': {
+        if (!engine) break;
+        engine.applyLlmDirectives(msg.directives);
+        break;
+      }
+      case 'recordPlayerChat': {
+        if (!engine) break;
+        engine.recordPlayerChat(msg.targetKind, msg.targetId);
+        sendSnapshot();
+        break;
+      }
+      case 'requestSave': {
+        if (!engine) break;
+        post({ type: 'saveReady', requestId: msg.requestId, state: engine.serialize() });
+        break;
+      }
+      case 'loadState': {
+        if (!engine) engine = new SimEngine(msg.state.seed);
+        engine.deserialize(msg.state);
+        sendSnapshot();
+        break;
+      }
+      case 'resetWorld': {
+        engine = new SimEngine(msg.seed);
+        sendSnapshot();
+        break;
+      }
+    }
+  } catch (err) {
+    post({
+      type: 'error',
+      message: err instanceof Error ? err.message : 'Error interno en el motor de simulación',
+    });
+  }
+};

@@ -1,0 +1,538 @@
+export const SIM_HZ = 20;
+export const SIM_DT = 1 / SIM_HZ;
+export const SNAPSHOT_INTERVAL_TICKS = 2; // 10 Hz snapshots to renderer
+
+export const TICKS_PER_DAY = 2400; // 120 seconds at 1x speed = 1 full day/night cycle
+export const DAYS_PER_SEASON = 6;
+
+export const CHUNK_SIZE = 16;
+export const CHUNK_TILE_COUNT = CHUNK_SIZE * CHUNK_SIZE;
+export const MAX_CACHED_CHUNKS = 49;
+
+export const MAX_CITIZENS = 128;
+export const MAX_PETS = 32;
+export const MAX_WILDLIFE = 96;
+export const MAX_TRIBES = 4;
+export const MAX_TRIBE_MEMBERS = 48;
+export const MAX_RAIDERS = 24;
+export const MAX_CARRIAGES = 6;
+export const MAX_BUILDINGS = 128;
+export const MEMORY_SLOTS = 32;
+export const MAX_THEATER_EVENTS = 16;
+export const MAX_CHRONICLE_ENTRIES = 64;
+export const MAX_LEDGER_HISTORY = 64;
+export const MAX_FOOTPATH_CELLS = 512;
+export const MAX_WATER_RIPPLES = 16;
+export const MAX_PROJECTILES = 24;
+export const MAX_FX_BURSTS = 16;
+export const MAX_CHOSEN = 2;
+
+export const TILE_W = 48;
+export const TILE_H = 38; // ~52.3 degree oblique 2.5D tilt
+
+export const ROLES = [
+  'Alcalde',
+  'Guardia',
+  'Comerciante',
+  'Constructor',
+  'Cazador',
+  'Recolector',
+  'Pescador',
+  'Aprendiz',
+] as const;
+export type RoleName = (typeof ROLES)[number];
+
+export const EMOTIONS = [
+  'Alegre',
+  'Sereno',
+  'Triste',
+  'Enfadado',
+  'Enamorado',
+  'Cansado',
+  'Hambriento',
+  'Inquieto',
+  'Orgulloso',
+  'Pensativo',
+  'Esperanzado',
+] as const;
+export type EmotionName = (typeof EMOTIONS)[number];
+
+export const INTENTIONS = [
+  'trabajar',
+  'pescar',
+  'cazar',
+  'construir',
+  'patrullar',
+  'descansar',
+  'charlar',
+  'cortejar',
+  'ayudar',
+  'pasear',
+  'pelear',
+  'celebrar',
+] as const;
+export type IntentionName = (typeof INTENTIONS)[number];
+
+export const TOWN_PLANS = [
+  'construccion',
+  'pesca',
+  'cercar',
+  'fiesta',
+  'guardia',
+  'ninguno',
+] as const;
+export type TownPlanName = (typeof TOWN_PLANS)[number];
+
+export const RESOURCES = [
+  'Madera',
+  'Piedra',
+  'Hierro',
+  'Carne',
+  'Pescado',
+  'Comida',
+  'Pieles',
+  'Monedas',
+] as const;
+export type ResourceName = (typeof RESOURCES)[number];
+export const RESOURCE_COUNT = RESOURCES.length;
+
+export const enum ResourceId {
+  Madera = 0,
+  Piedra = 1,
+  Hierro = 2,
+  Carne = 3,
+  Pescado = 4,
+  Comida = 5,
+  Pieles = 6,
+  Monedas = 7,
+}
+
+export const RELIGIONS = [
+  'Culto del Alba',
+  'Senda del Roble',
+  'Orden del Hierro',
+] as const;
+export type ReligionName = (typeof RELIGIONS)[number];
+
+export const enum ReligionId {
+  CultoDelAlba = 0,
+  SendaDelRoble = 1,
+  OrdenDelHierro = 2,
+}
+
+export const RELIGION_DESCRIPTIONS: Record<ReligionId, string> = {
+  [ReligionId.CultoDelAlba]: 'Venera el sol naciente; fortalece salud, cosecha y concordia.',
+  [ReligionId.SendaDelRoble]: 'Honra el bosque vivo; afina caza, pesca y vínculo natural.',
+  [ReligionId.OrdenDelHierro]: 'Consagra la forja y la mina; eleva coraje, armas y resistencia.',
+};
+
+export const WEAPONS = [
+  'Sin arma',
+  'Garrote',
+  'Lanza',
+  'Espada',
+  'Arco',
+  'Báculo Sagrado',
+] as const;
+export type WeaponName = (typeof WEAPONS)[number];
+
+export const enum WeaponId {
+  None = 0,
+  Club = 1,
+  Spear = 2,
+  Sword = 3,
+  Bow = 4,
+  SacredStaff = 5,
+}
+
+export const enum HeldItemKind {
+  None = 0,
+  Wood = 1,
+  Stone = 2,
+  Iron = 3,
+  Meat = 4,
+  Fish = 5,
+  Food = 6,
+  Pelts = 7,
+  Torch = 8,
+  Axe = 9,
+  Pickaxe = 10,
+  Mallet = 11,
+  Sword = 12,
+  Spear = 13,
+  Bow = 14,
+  SacredStaff = 15,
+  FishingRod = 16,
+}
+
+export const HELD_ITEM_LABELS: Record<HeldItemKind, string> = {
+  [HeldItemKind.None]: 'Manos libres',
+  [HeldItemKind.Wood]: 'Troncos de madera',
+  [HeldItemKind.Stone]: 'Bloques de piedra',
+  [HeldItemKind.Iron]: 'Mena de hierro',
+  [HeldItemKind.Meat]: 'Pieza de carne',
+  [HeldItemKind.Fish]: 'Trucha fresca',
+  [HeldItemKind.Food]: 'Cesta de víveres',
+  [HeldItemKind.Pelts]: 'Fardo de pieles',
+  [HeldItemKind.Torch]: 'Antorcha encendida',
+  [HeldItemKind.Axe]: 'Hacha de leñador',
+  [HeldItemKind.Pickaxe]: 'Pico minero',
+  [HeldItemKind.Mallet]: 'Martillo de obra',
+  [HeldItemKind.Sword]: 'Espada forjada',
+  [HeldItemKind.Spear]: 'Lanza de guardia',
+  [HeldItemKind.Bow]: 'Arco recurvo',
+  [HeldItemKind.SacredStaff]: 'Báculo del Elegido',
+  [HeldItemKind.FishingRod]: 'Caña de pescar',
+};
+
+export const enum ChosenPowerId {
+  DawnHeal = 0,
+  WarRally = 1,
+  SacredFire = 2,
+  AbundanceBlessing = 3,
+}
+
+export const CHOSEN_POWERS: readonly {
+  id: ChosenPowerId;
+  name: string;
+  costFaith: number;
+  summary: string;
+}[] = [
+  {
+    id: ChosenPowerId.DawnHeal,
+    name: 'Sanación del Alba',
+    costFaith: 18,
+    summary: 'Sana heridas, calma hambre y devuelve vigor a los cercanos.',
+  },
+  {
+    id: ChosenPowerId.WarRally,
+    name: 'Llamado de Guerra',
+    costFaith: 15,
+    summary: 'Convoca defensores, forja coraje y frena amenazas.',
+  },
+  {
+    id: ChosenPowerId.SacredFire,
+    name: 'Fuego Sagrado',
+    costFaith: 22,
+    summary: 'Desata llamas puras con empuje físico contra saqueadores y lobos.',
+  },
+  {
+    id: ChosenPowerId.AbundanceBlessing,
+    name: 'Bendición de Obra',
+    costFaith: 20,
+    summary: 'Acelera obras, ilumina antorchas y lanza expedición minera.',
+  },
+];
+
+export const enum RoleId {
+  Alcalde = 0,
+  Guardia = 1,
+  Comerciante = 2,
+  Constructor = 3,
+  Cazador = 4,
+  Recolector = 5,
+  Pescador = 6,
+  Aprendiz = 7,
+}
+
+export const enum EmotionId {
+  Alegre = 0,
+  Sereno = 1,
+  Triste = 2,
+  Enfadado = 3,
+  Enamorado = 4,
+  Cansado = 5,
+  Hambriento = 6,
+  Inquieto = 7,
+  Orgulloso = 8,
+  Pensativo = 9,
+  Esperanzado = 10,
+}
+
+export const enum IntentionId {
+  Trabajar = 0,
+  Pescar = 1,
+  Cazar = 2,
+  Construir = 3,
+  Patrullar = 4,
+  Descansar = 5,
+  Charlar = 6,
+  Cortejar = 7,
+  Ayudar = 8,
+  Pasear = 9,
+  Pelear = 10,
+  Celebrar = 11,
+}
+
+export const enum TownPlanId {
+  Construccion = 0,
+  Pesca = 1,
+  Cercar = 2,
+  Fiesta = 3,
+  Guardia = 4,
+  Ninguno = 5,
+}
+
+export const SEASONS = ['Primavera', 'Verano', 'Otono', 'Invierno'] as const;
+export const SEASON_LABELS = ['Primavera', 'Verano', 'Otoño', 'Invierno'] as const;
+export type SeasonName = (typeof SEASON_LABELS)[number];
+
+export const DIPLOMACY_STANCES = ['Aliada', 'Neutral', 'Recelosa', 'Hostil'] as const;
+export type DiplomacyStance = (typeof DIPLOMACY_STANCES)[number];
+
+export const enum DiplomacyId {
+  Aliada = 0,
+  Neutral = 1,
+  Recelosa = 2,
+  Hostil = 3,
+}
+
+export const enum SexAge {
+  Man = 0,
+  Woman = 1,
+  Child = 2,
+}
+
+export const enum PetSpecies {
+  Dog = 0,
+  Cat = 1,
+}
+
+export const enum WildlifeSpecies {
+  Deer = 0,
+  Boar = 1,
+  Wolf = 2,
+}
+
+export const enum BuildingKind {
+  TownHall = 0,
+  Granary = 1,
+  LumberYard = 2,
+  MarketStall = 3,
+  House = 4,
+  Palisade = 5,
+  Gate = 6,
+  TribeTent = 7,
+  TribeFire = 8,
+  Shrine = 9,
+  MineEntrance = 10,
+  Smithy = 11,
+}
+
+export const BUILDING_LABELS: Record<BuildingKind, string> = {
+  [BuildingKind.TownHall]: 'Casa Consistorial',
+  [BuildingKind.Granary]: 'Granero Comunal',
+  [BuildingKind.LumberYard]: 'Aserradero',
+  [BuildingKind.MarketStall]: 'Puesto de Mercado',
+  [BuildingKind.House]: 'Vivienda',
+  [BuildingKind.Palisade]: 'Empalizada',
+  [BuildingKind.Gate]: 'Puerta de Guardia',
+  [BuildingKind.TribeTent]: 'Tienda Tribal',
+  [BuildingKind.TribeFire]: 'Hoguera Tribal',
+  [BuildingKind.Shrine]: 'Santuario del Valle',
+  [BuildingKind.MineEntrance]: 'Mina de Frontera',
+  [BuildingKind.Smithy]: 'Herrería y Armería',
+};
+
+export const enum TheaterKind {
+  Wedding = 0,
+  Fishing = 1,
+  Sparring = 2,
+  Helping = 3,
+  Crafting = 4,
+  Feast = 5,
+  Prayer = 6,
+  Miracle = 7,
+}
+
+export const enum FxBurstKind {
+  DawnHeal = 0,
+  WarRally = 1,
+  SacredFire = 2,
+  Abundance = 3,
+  Clash = 4,
+  Splash = 5,
+}
+
+export const enum MemoryKind {
+  TradeFair = 0,
+  TradeUnfair = 1,
+  Helped = 2,
+  WolfAttack = 3,
+  HouseBuilt = 4,
+  TaxHike = 5,
+  Wedding = 6,
+  Spar = 7,
+  FishCatch = 8,
+  HuntSuccess = 9,
+  TribeTrade = 10,
+  TribeSkirmish = 11,
+  ScoutDiscovery = 12,
+  GiftReceived = 13,
+  WardExpanded = 14,
+  PetBond = 15,
+  Miracle = 16,
+  RaidDefended = 17,
+  MineExpedition = 18,
+  FaithRitual = 19,
+  ChosenAppointed = 20,
+  WeaponForged = 21,
+}
+
+export const enum TileKind {
+  DeepWater = 0,
+  ShallowWater = 1,
+  Sand = 2,
+  Grass = 3,
+  Meadow = 4,
+  ForestFloor = 5,
+  Highland = 6,
+  Cliff = 7,
+}
+
+export const enum PropKind {
+  None = 0,
+  OakTree = 1,
+  PineTree = 2,
+  BirchTree = 3,
+  RockOutcrop = 4,
+  BerryBush = 5,
+  Stump = 6,
+}
+
+export const INTENTION_LABELS: Record<IntentionId, string> = {
+  [IntentionId.Trabajar]: 'Trabajando en el oficio',
+  [IntentionId.Pescar]: 'Pescando junto al río',
+  [IntentionId.Cazar]: 'Cazando en la frontera',
+  [IntentionId.Construir]: 'Levantando obra',
+  [IntentionId.Patrullar]: 'Patrullando el perímetro',
+  [IntentionId.Descansar]: 'Descansando al resguardo',
+  [IntentionId.Charlar]: 'Conversando con vecinos',
+  [IntentionId.Cortejar]: 'Cortejando en la plaza',
+  [IntentionId.Ayudar]: 'Asistiendo a un vecino',
+  [IntentionId.Pasear]: 'Recorriendo y explorando',
+  [IntentionId.Pelear]: 'Combatiendo una amenaza',
+  [IntentionId.Celebrar]: 'En rito o celebración',
+};
+
+export const TOWN_PLAN_LABELS: Record<TownPlanId, string> = {
+  [TownPlanId.Construccion]: 'Impulsar viviendas',
+  [TownPlanId.Pesca]: 'Campaña de pesca',
+  [TownPlanId.Cercar]: 'Reforzar empalizada',
+  [TownPlanId.Fiesta]: 'Fiesta y ritos',
+  [TownPlanId.Guardia]: 'Alerta de guardia',
+  [TownPlanId.Ninguno]: 'Curso natural',
+};
+
+export const MALE_NAMES = [
+  'Mateo',
+  'Álvaro',
+  'Martín',
+  'Gonzalo',
+  'Rodrigo',
+  'Sancho',
+  'Nuño',
+  'Esteban',
+  'Pelayo',
+  'Fermín',
+  'Braulio',
+  'Tomás',
+  'Lope',
+  'Íñigo',
+  'Ramiro',
+  'Blas',
+] as const;
+
+export const FEMALE_NAMES = [
+  'Clara',
+  'Inés',
+  'Aldonza',
+  'Jimena',
+  'Elvira',
+  'Beatriz',
+  'Mencía',
+  'Urraca',
+  'Sancha',
+  'Teresa',
+  'Lucía',
+  'Blanca',
+  'Catalina',
+  'Marina',
+  'Sol',
+  'Leonor',
+] as const;
+
+export const CHILD_NAMES = [
+  'Nicolás',
+  'Alba',
+  'Gael',
+  'Nora',
+  'Teo',
+  'Vega',
+  'Hugo',
+  'Celia',
+] as const;
+
+export const SURNAMES = [
+  'del Valle',
+  'Montoro',
+  'Ribera',
+  'Castaño',
+  'Herrero',
+  'Pardo',
+  'Solís',
+  'Navas',
+  'Robles',
+  'Sierra',
+  'Arias',
+  'Molina',
+  'Vega',
+  'Salas',
+] as const;
+
+export const PET_DOG_NAMES = ['Tizón', 'Bruma', 'Lobo', 'Risco', 'Norte', 'Pardo'] as const;
+export const PET_CAT_NAMES = ['Ceniza', 'Miel', 'Zarza', 'Sombra', 'Lino', 'Chispa'] as const;
+
+export const TRIBE_NAMES = [
+  'Clan del Brezo',
+  'Gentes del Aliso',
+  'Tribu del Barranco',
+  'Senda del Ciervo',
+] as const;
+
+export const TRIBE_MEMBER_NAMES = [
+  'Arán',
+  'Breda',
+  'Cael',
+  'Dara',
+  'Eder',
+  'Fara',
+  'Garo',
+  'Iria',
+  'Koldo',
+  'Lúa',
+  'Mael',
+  'Naia',
+] as const;
+
+export const RAIDER_NAMES = [
+  'Cuervo Negro',
+  'Vasco el Tuerto',
+  'Roldán Ceniza',
+  'Loba de Hierro',
+  'Garfio del Monte',
+  'Tarik el Errante',
+  'Morga',
+  'Bram',
+] as const;
+
+export const HOUSE_COST_WOOD = 12;
+export const HOUSE_COST_STONE = 6;
+export const HOUSE_COST_COIN = 10;
+export const PALISADE_COST_WOOD = 4;
+export const PALISADE_COST_STONE = 1;
+export const WARD_EXPANSION_WOOD = 24;
+export const WARD_EXPANSION_STONE = 10;
+export const WEAPON_FORGE_IRON = 3;
+export const WEAPON_FORGE_WOOD = 2;
+export const INITIAL_PALISADE_RADIUS = 8.5;
