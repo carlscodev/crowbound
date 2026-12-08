@@ -177,14 +177,14 @@ export function resolveEntityCollisions(
       }
     }
 
-    if (moved && !chunks.isDeepWater(x, y, tick)) {
+    if (moved && !chunks.isWater(x, y, tick)) {
       xArr[idx] = x;
       yArr[idx] = y;
     }
   };
 
   for (let c = 0; c < ecs.citizenCount; c++) {
-    if ((ecs.citizenActive[c] ?? 0) === 1) {
+    if ((ecs.citizenActive[c] ?? 0) === 1 && (ecs.citizenInsideHome[c] ?? 0) === 0) {
       pushEntity(ecs.citizenX, ecs.citizenY, c, 0.28, true);
     }
   }

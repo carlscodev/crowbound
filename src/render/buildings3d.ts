@@ -1257,17 +1257,27 @@ export class WorldArchitecture3D {
     }
 
     // Warm glowing amber windows on occupied homes & Taverns at dusk/night
+    // Warm golden windows glow at night OR whenever residents are cozily sleeping indoors!
+    const sleepingHouseIds = new Set<number>();
+    for (const c of snapshot.citizens) {
+      if (c.insideHome && c.homeId >= 0) sleepingHouseIds.add(c.homeId);
+    }
     let winCount = 0;
-    if (nightLanternStrength > 0.04) {
+    if (nightLanternStrength > 0.04 || sleepingHouseIds.size > 0) {
       for (const b of snapshot.buildings) {
-        if (b.kind === BuildingKind.Tavern && winCount < 64) {
+        if (b.kind === BuildingKind.Tavern && nightLanternStrength > 0.04 && winCount < 64) {
           const gy = heightSampler(b.x, b.y);
           DUMMY.position.set(b.x + 0.42, gy + 1.72, b.y + 0.89);
           DUMMY.rotation.set(0, 0, 0);
           DUMMY.scale.set(1.3, 1.1, 1);
           DUMMY.updateMatrix();
           this.windowGlowMesh.setMatrixAt(winCount++, DUMMY.matrix);
-        } else if (b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0 && winCount < 64) {
+        } else if (
+          b.kind === BuildingKind.House &&
+          b.stage >= 3 &&
+          ((nightLanternStrength > 0.04 && b.occupants > 0) || sleepingHouseIds.has(b.id)) &&
+          winCount < 64
+        ) {
           const gy = heightSampler(b.x, b.y);
           const rotY = ((b.id * 17) % 4) * 0.14 - 0.21;
           const cosR = Math.cos(rotY);
@@ -1283,7 +1293,7 @@ export class WorldArchitecture3D {
         }
       }
     }
-    this.glowWindowMat.opacity = nightLanternStrength * 0.94;
+    this.glowWindowMat.opacity = Math.max(nightLanternStrength * 0.94, sleepingHouseIds.size > 0 ? 0.86 : 0);
     this.windowGlowMesh.count = winCount;
     this.windowGlowMesh.visible = winCount > 0;
     if (winCount > 0) this.windowGlowMesh.instanceMatrix.needsUpdate = true;
@@ -1304,10 +1314,12 @@ export class WorldArchitecture3D {
     this.treeWindUniforms.uWindSpeed.value = snapshot.windSpeed;
     this.treeWindUniforms.uWindDir.value.set(Math.cos(snapshot.windAngle), Math.sin(snapshot.windAngle));
 
+    // Sync every player-demolished or lumberjack-chopped tree/rock from the sim worker straight into 3D!
+    const overridesChanged = chunks.syncVisualPropOverrides(snapshot.clearedProps);
     const seed = snapshot.seed;
     const editVer = getTerrainEditsVersion();
-    const snapKey = `${seed}:e${editVer}:${Math.floor(minWx / 6)},${Math.ceil(maxWx / 6)},${Math.floor(minWz / 6)},${Math.ceil(maxWz / 6)}:${snapshot.buildings.length}`;
-    if (snapKey === this.lastPropKey) return false;
+    const snapKey = `${seed}:e${editVer}:p${snapshot.clearedProps.length}:${Math.floor(minWx / 6)},${Math.ceil(maxWx / 6)},${Math.floor(minWz / 6)},${Math.ceil(maxWz / 6)}:${snapshot.buildings.length}`;
+    if (!overridesChanged && snapKey === this.lastPropKey) return false;
     this.lastPropKey = snapKey;
 
     const bldCells = new Set<number>();

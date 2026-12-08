@@ -217,7 +217,7 @@ export class InspectSheet {
         (mask, p, idx) => (snapshot.faith >= p.costFaith ? mask | (1 << idx) : mask),
         0,
       );
-      const sig = `c:${c.id}:${c.emotion}:${c.intention}:${c.coin}:${c.isChosen}:${c.heldItem}:${c.weapon}:${c.religion}:${snapshot.chosenIds.length}:${affordMask}:${c.recentMemories.length}`;
+      const sig = `c:${c.id}:${c.emotion}:${c.intention}:${c.insideHome}:${c.coin}:${c.isChosen}:${c.heldItem}:${c.weapon}:${c.religion}:${snapshot.chosenIds.length}:${affordMask}:${c.recentMemories.length}`;
       if (sig === this.lastKey) {
         // Update live numbers in-place without destroying clickable DOM buttons
         const faithEl = this.bodyEl.querySelector('[data-k="faith-val"]');
@@ -290,6 +290,7 @@ export class InspectSheet {
             <div class="sheet-meta">
               <span class="tag">${ROLES[c.role]}</span>
               ${c.isChosen ? '<span class="tag tag-caution">Elegido</span>' : ''}
+              ${c.insideHome ? '<span class="tag tag-positive">Durmiendo en casa</span>' : ''}
               <span class="${emotionTagClass(c.emotion)}">${EMOTIONS[c.emotion]}</span>
               <span class="tag">${RELIGIONS[c.religion]}</span>
               <span class="mono-num">${c.coin} mo</span>
@@ -298,7 +299,7 @@ export class InspectSheet {
           ${closeBtnHtml}
         </div>
         <div class="setting-row-inline">
-          <span class="sheet-meta">${escapeHtml(INTENTION_LABELS[c.intention])} · Mano: ${escapeHtml(HELD_ITEM_LABELS[c.heldItem])} · Arma: ${WEAPONS[c.weapon]}</span>
+          <span class="sheet-meta">${c.insideHome ? 'Durmiendo en su vivienda' : escapeHtml(INTENTION_LABELS[c.intention])} · Mano: ${escapeHtml(HELD_ITEM_LABELS[c.heldItem])} · Arma: ${WEAPONS[c.weapon]}</span>
           <button type="button" class="action-btn ${c.isChosen ? '' : 'is-primary'}" data-act="toggleChosen" data-cid="${c.id}" ${canAppoint ? '' : 'disabled'}>${chosenBtnLabel}</button>
         </div>
         ${powersHtml}

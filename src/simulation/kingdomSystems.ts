@@ -233,7 +233,7 @@ export function stepFunctionalBuildings(
           ecs.needWarmth[c] = Math.min(100, (ecs.needWarmth[c] ?? 75) + 4);
           ecs.needSafety[c] = Math.min(100, (ecs.needSafety[c] ?? 75) + 5);
         } else {
-          ecs.needFatigue[c] = Math.max(0, (ecs.needFatigue[c] ?? 30) - 9);
+          ecs.needFatigue[c] = Math.min(100, (ecs.needFatigue[c] ?? 60) + 10);
           ecs.needSocial[c] = Math.min(100, (ecs.needSocial[c] ?? 70) + 10);
           ecs.citizenEmotion[c] = EmotionId.Alegre;
         }

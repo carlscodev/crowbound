@@ -46,6 +46,7 @@ export interface CitizenSnapshot {
   emotion: EmotionId;
   intention: IntentionId;
   homeId: number;
+  insideHome: boolean;
   spouseId: number;
   coin: number;
   carryType: number;
@@ -241,6 +242,12 @@ export interface ChronicleEntry {
   tone: 'neutral' | 'positive' | 'caution' | 'negative';
 }
 
+export interface ClearedPropEntry {
+  x: number;
+  y: number;
+  stump: boolean;
+}
+
 export interface WorldSnapshot {
   seed: number;
   tick: number;
@@ -292,6 +299,7 @@ export interface WorldSnapshot {
   theaters: TheaterSnapshot[];
   footpaths: FootpathCell[];
   terrainEdits: TerrainEditCell[];
+  clearedProps: ClearedPropEntry[];
   chronicle: ChronicleEntry[];
   recentLedger: LedgerEntry[];
   audioEvents: AudioCue[];
@@ -392,6 +400,7 @@ export type WorkerInMessage =
   | { type: 'moveBuilding'; buildingId: number; worldX: number; worldY: number }
   | { type: 'upgradeBuilding'; buildingId: number }
   | { type: 'demolishAt'; worldX: number; worldY: number; buildingId?: number }
+  | { type: 'clearNatureAt'; worldX: number; worldY: number; radius?: number }
   | { type: 'sculptTerrain'; mode: SculptMode; worldX: number; worldY: number; radius: number }
   | { type: 'cycleWeather' }
   | { type: 'applyLlmDirectives'; directives: LlmVillageDirectives }

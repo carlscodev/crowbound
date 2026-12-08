@@ -437,4 +437,91 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
   });
+
+  it('rescues citizens from water, keeps them actively moving, sleeps inside houses at night & syncs demolished trees to 3D', () => {
+    const sim = new SimEngine(149207);
+    expect(sim.foundVillage(0, 0).ok).toBe(true);
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 40, 1, 'Prueba casa');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 20, 1, 'Prueba casa');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Monedas, 40, 1, 'Prueba casa');
+
+    // 1. Player-built House immediately welcomes a homeless founding couple!
+    const houseRes = sim.placeBuilding(BuildingKind.House, 4, 1, 1);
+    expect(houseRes.ok).toBe(true);
+    const snapH = sim.buildSnapshot();
+    const residents = snapH.citizens.filter((c) => c.homeId === houseRes.buildingId);
+    expect(residents.length).toBeGreaterThanOrEqual(2);
+
+    // 2. Water-Escape Safety: drop citizen 0 directly onto a river tile and confirm immediate escape to dry land!
+    let riverX = 11;
+    let riverY = 0;
+    for (let x = 4; x <= 20; x++) {
+      if (sim.chunks.isWater(x + 0.5, 0.5, 0)) {
+        riverX = x + 0.5;
+        riverY = 0.5;
+        break;
+      }
+    }
+    sim.ecs.citizenX[0] = riverX;
+    sim.ecs.citizenY[0] = riverY;
+    for (let i = 0; i < 90; i++) sim.step();
+    expect(sim.chunks.isWater(sim.ecs.citizenX[0] ?? 0, sim.ecs.citizenY[0] ?? 0, sim.tick)).toBe(false);
+
+    // 3. Active Living Movement: verify citizens genuinely travel several tiles during daytime errands!
+    const startPos = [0, 1, 2, 3].map((i) => ({ x: sim.ecs.citizenX[i] ?? 0, y: sim.ecs.citizenY[i] ?? 0 }));
+    const totalMoved = [0, 0, 0, 0];
+    for (let step = 0; step < 260; step++) {
+      sim.step();
+      if (step % 20 === 19) {
+        for (let i = 0; i < 4; i++) {
+          const cx = sim.ecs.citizenX[i] ?? 0;
+          const cy = sim.ecs.citizenY[i] ?? 0;
+          totalMoved[i] = (totalMoved[i] ?? 0) + Math.hypot(cx - startPos[i]!.x, cy - startPos[i]!.y);
+          startPos[i] = { x: cx, y: cy };
+        }
+      }
+    }
+    expect(totalMoved.filter((d) => d > 3.0).length).toBeGreaterThanOrEqual(3);
+
+    // Zero citizens stranded in water after active errands
+    for (let i = 0; i < sim.ecs.citizenCount; i++) {
+      if ((sim.ecs.citizenActive[i] ?? 0) === 1 && (sim.ecs.citizenInsideHome[i] ?? 0) === 0) {
+        expect(sim.chunks.isWater(sim.ecs.citizenX[i] ?? 0, sim.ecs.citizenY[i] ?? 0, sim.tick)).toBe(false);
+      }
+    }
+
+    // 4. Sleeping Indoors at Night: when tired & night falls, housed residents physically step inside their house!
+    const residentId = residents[0]!.id;
+    sim.ecs.needFatigue[residentId] = 20;
+    sim.ecs.citizenIntentUntil[residentId] = 0;
+    // Advance into night (dayTime > 0.84)
+    while (sim.getDayTime() < 0.85 && sim.getDayTime() > 0.2) {
+      sim.step();
+    }
+    let sleptInside = false;
+    for (let i = 0; i < 240; i++) {
+      sim.step();
+      if ((sim.ecs.citizenInsideHome[residentId] ?? 0) === 1) {
+        sleptInside = true;
+        break;
+      }
+    }
+    expect(sleptInside).toBe(true);
+    expect(sim.buildSnapshot().citizens.find((c) => c.id === residentId)?.insideHome).toBe(true);
+
+    // 5. Tree Demolition & 3D Override Sync: clearing a tree yields +2 wood and populates snapshot.clearedProps!
+    const tree = sim.chunks.findNearestProp(0, 0, [PropKind.OakTree, PropKind.PineTree, PropKind.BirchTree], 24, sim.tick);
+    expect(tree).not.toBeNull();
+    const woodBefore = sim.ledger.getBalance('TOWN_TREASURY', ResourceId.Madera);
+    const cleared = sim.clearNatureAt(tree!.wx, tree!.wy, 2.2);
+    expect(cleared).toBeGreaterThanOrEqual(1);
+    expect(sim.ledger.getBalance('TOWN_TREASURY', ResourceId.Madera)).toBeGreaterThan(woodBefore);
+    const snapAfterClear = sim.buildSnapshot();
+    const tx = Math.floor(tree!.wx);
+    const ty = Math.floor(tree!.wy);
+    expect(snapAfterClear.clearedProps.some((p) => p.x === tx && p.y === ty && !p.stump)).toBe(true);
+
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
+  }, 15_000);
 });

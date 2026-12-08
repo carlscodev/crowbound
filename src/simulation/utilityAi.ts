@@ -1,6 +1,7 @@
 import {
   BuildingKind,
   EmotionId,
+  HOUSE_TIERS,
   HeldItemKind,
   IntentionId,
   MAX_THEATER_EVENTS,
@@ -62,6 +63,80 @@ function findIncompleteBuilding(ecs: EcsWorld): { id: number; x: number; y: numb
     }
   }
   return null;
+}
+
+function isOnBridge(ecs: EcsWorld, wx: number, wy: number): boolean {
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Bridge) {
+      if (Math.abs((ecs.bldX[b] ?? 0) - wx) <= 1.25 && Math.abs((ecs.bldY[b] ?? 0) - wy) <= 1.25) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isWalkableOrBridge(ecs: EcsWorld, chunks: ChunkManager, wx: number, wy: number, tick: number): boolean {
+  return chunks.isWalkable(wx, wy, tick) || isOnBridge(ecs, wx, wy);
+}
+
+function findNearestDryLand(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  wx: number,
+  wy: number,
+  tick: number,
+): { x: number; y: number } | null {
+  const ox = Math.floor(wx);
+  const oy = Math.floor(wy);
+  let best: { x: number; y: number } | null = null;
+  let bestD2 = Number.POSITIVE_INFINITY;
+  for (let r = 1; r <= 7; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+        const tx = ox + dx + 0.5;
+        const ty = oy + dy + 0.5;
+        if (!isWalkableOrBridge(ecs, chunks, tx, ty, tick)) continue;
+        const d2 = (tx - wx) * (tx - wx) + (ty - wy) * (ty - wy);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = { x: tx, y: ty };
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+function assignHomelessToOpenHouses(ecs: EcsWorld): void {
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 0 || (ecs.bldKind[b] ?? 0) !== BuildingKind.House || (ecs.bldStage[b] ?? 0) < 3) {
+      continue;
+    }
+    const lvl = Math.max(1, Math.min(HOUSE_TIERS.length, ecs.bldLevel[b] ?? 1));
+    const cap = HOUSE_TIERS[lvl - 1]?.capacity ?? 2;
+    let occ = 0;
+    for (let c = 0; c < ecs.citizenCount; c++) {
+      if ((ecs.citizenActive[c] ?? 0) === 1 && (ecs.citizenHomeId[c] ?? -1) === b) occ++;
+    }
+    ecs.bldOccupants[b] = occ;
+    if (occ >= cap) continue;
+
+    for (let c = 0; c < ecs.citizenCount && occ < cap; c++) {
+      if ((ecs.citizenActive[c] ?? 0) === 0 || (ecs.citizenHomeId[c] ?? -1) >= 0) continue;
+      ecs.citizenHomeId[c] = b;
+      occ++;
+      // Move bonded spouse into the same cozy house if space permits
+      const spouse = ecs.citizenSpouseId[c] ?? -1;
+      if (spouse >= 0 && occ < cap && (ecs.citizenActive[spouse] ?? 0) === 1 && (ecs.citizenHomeId[spouse] ?? -1) < 0) {
+        ecs.citizenHomeId[spouse] = b;
+        occ++;
+      }
+    }
+    ecs.bldOccupants[b] = occ;
+  }
 }
 
 function weaponToHeldItem(weapon: WeaponId): HeldItemKind {
@@ -348,24 +423,79 @@ export function stepCitizensSimulation(
 
   const isNight = dayTime < 0.22 || dayTime > 0.80;
   const isWinter = season === 3;
+  if (tick % 30 === 1) {
+    assignHomelessToOpenHouses(ecs);
+  }
   const incompleteSite = findIncompleteBuilding(ecs);
   const hallPos = findBuildingByKind(ecs, BuildingKind.TownHall, 0, 0);
-  const marketPos = findBuildingByKind(ecs, BuildingKind.MarketStall, hallPos.x + 3.5, hallPos.y + 1.5);
-  const granaryPos = findBuildingByKind(ecs, BuildingKind.Granary, hallPos.x - 3.5, hallPos.y - 2.5);
-  const lumberPos = findBuildingByKind(ecs, BuildingKind.LumberYard, hallPos.x - 3.5, hallPos.y + 3.5);
-  const shrinePos = findBuildingByKind(ecs, BuildingKind.Shrine, hallPos.x - 1.5, hallPos.y - 5.0);
+  const marketPos = findBuildingByKind(ecs, BuildingKind.MarketStall, hallPos.x + 2.8, hallPos.y + 1.4);
+  const granaryPos = findBuildingByKind(ecs, BuildingKind.Granary, hallPos.x - 2.6, hallPos.y - 1.8);
+  const lumberPos = findBuildingByKind(ecs, BuildingKind.LumberYard, hallPos.x - 2.6, hallPos.y + 2.6);
+  const shrinePos = findBuildingByKind(ecs, BuildingKind.Shrine, hallPos.x - 1.5, hallPos.y - 4.0);
+  const farmPos = findBuildingByKind(ecs, BuildingKind.WheatFarm, -9999, -9999);
+  const tavernPos = findBuildingByKind(ecs, BuildingKind.Tavern, -9999, -9999);
+  const wellPos = findBuildingByKind(ecs, BuildingKind.Well, -9999, -9999);
+  const smithyPos = findBuildingByKind(ecs, BuildingKind.Smithy, -9999, -9999);
 
   for (let c = 0; c < ecs.citizenCount; c++) {
     if ((ecs.citizenActive[c] ?? 0) === 0) continue;
 
     let cx = ecs.citizenX[c] ?? 0;
     let cy = ecs.citizenY[c] ?? 0;
-    const distFromCenter = Math.hypot(cx, cy);
+    const distFromCenter = Math.hypot(cx - hallPos.x, cy - hallPos.y);
     const insidePalisade = distFromCenter <= palisadeRadius + 0.5;
     const homeId = ecs.citizenHomeId[c] ?? -1;
     const hasCompleteHome =
       homeId >= 0 && (ecs.bldActive[homeId] ?? 0) === 1 && (ecs.bldStage[homeId] ?? 0) >= 3;
     const onExpedition = (ecs.citizenExpeditionId[c] ?? -1) >= 0;
+
+    // 0. Real Sleeping Indoors Loop: citizens resting inside their house recover quickly and step back outside at dawn!
+    if ((ecs.citizenInsideHome[c] ?? 0) === 1) {
+      if (!hasCompleteHome || homeId < 0 || onExpedition) {
+        ecs.citizenInsideHome[c] = 0;
+      } else {
+        const hx = ecs.bldX[homeId] ?? hallPos.x;
+        const hy = ecs.bldY[homeId] ?? hallPos.y;
+        ecs.citizenX[c] = hx;
+        ecs.citizenY[c] = hy;
+        ecs.citizenVx[c] = 0;
+        ecs.citizenVy[c] = 0;
+        ecs.citizenIntention[c] = IntentionId.Descansar;
+        ecs.citizenHeldItem[c] = HeldItemKind.None;
+        ecs.citizenHasTorch[c] = 0;
+        ecs.needFatigue[c] = clamp100((ecs.needFatigue[c] ?? 50) + 0.85);
+        ecs.needWarmth[c] = clamp100((ecs.needWarmth[c] ?? 65) + 0.85);
+        ecs.needShelter[c] = 100;
+        ecs.needSafety[c] = clamp100((ecs.needSafety[c] ?? 80) + 0.35);
+        ecs.citizenHealth[c] = clamp100((ecs.citizenHealth[c] ?? 90) + 0.14);
+        ecs.needHunger[c] = clamp100((ecs.needHunger[c] ?? 75) - 0.006);
+
+        const fatigueNow = ecs.needFatigue[c] ?? 100;
+        const shouldWake =
+          (!isNight && fatigueNow >= 82) ||
+          fatigueNow >= 99 ||
+          (ecs.needHunger[c] ?? 80) < 20;
+
+        if (shouldWake) {
+          ecs.citizenInsideHome[c] = 0;
+          const doorX = hx + ((c % 3) - 1) * 0.35;
+          const doorY = hy + 1.28;
+          if (isWalkableOrBridge(ecs, chunks, doorX, doorY, tick)) {
+            ecs.citizenX[c] = doorX;
+            ecs.citizenY[c] = doorY;
+          } else {
+            const dry = findNearestDryLand(ecs, chunks, hx, hy, tick);
+            ecs.citizenX[c] = dry ? dry.x : hx;
+            ecs.citizenY[c] = dry ? dry.y : hy + 1.25;
+          }
+          ecs.citizenIntentUntil[c] = 0; // Immediately pick an active daytime errand!
+          ecs.citizenEmotion[c] = EmotionId.Alegre;
+        } else {
+          ecs.citizenEmotion[c] = EmotionId.Sereno;
+          continue;
+        }
+      }
+    }
 
     // Decay animated tool/weapon swing & mood momentum smoothly
     const swing = ecs.citizenActionSwing[c] ?? 0;
@@ -436,10 +566,22 @@ export function stepCitizensSimulation(
       continue;
     }
 
-    // 2. Utility AI Decision Step (skipped while following an active group mine expedition)
+    // 2. Utility AI Decision Step — committed human errands (5-10 sec) instead of 0.5s jitter!
     const distTarget = Math.hypot((ecs.citizenTargetX[c] ?? cx) - cx, (ecs.citizenTargetY[c] ?? cy) - cy);
+    const intentExpired = tick >= (ecs.citizenIntentUntil[c] ?? 0);
+    const arrivedAtTarget = distTarget < 0.78;
+    const curIntent = (ecs.citizenIntention[c] ?? IntentionId.Pasear) as IntentionId;
+    const wantsBedtime =
+      isNight &&
+      hasCompleteHome &&
+      curIntent !== IntentionId.Descansar &&
+      (ecs.citizenRole[c] ?? 0) !== RoleId.Guardia &&
+      (ecs.citizenChosen[c] ?? 0) === 0;
+    const urgentNeed =
+      (tick + c) % 16 === 0 &&
+      ((ecs.needHunger[c] ?? 80) < 24 || (ecs.needFatigue[c] ?? 80) < 22 || wantsBedtime);
     const shouldReeval =
-      !onExpedition && ((tick + c) % 10 === 0 || (distTarget < 0.45 && tick >= (ecs.citizenIntentUntil[c] ?? 0)));
+      !onExpedition && (intentExpired || urgentNeed || (arrivedAtTarget && (tick + c) % 24 === 0));
 
     if (shouldReeval) {
       // Check nearby raiders first (highest threat), then wolves
@@ -501,39 +643,55 @@ export function stepCitizensSimulation(
         tick,
       );
       ecs.citizenIntention[c] = nextIntent;
-      ecs.citizenIntentUntil[c] = tick + 35 + Math.floor(nextCitizenRand(ecs, c) * 35);
+      // Commit to this errand for 5.5 - 10.5 seconds so citizens visibly travel, work, carry & return!
+      ecs.citizenIntentUntil[c] = tick + 110 + Math.floor(nextCitizenRand(ecs, c) * 100);
 
-      // Spontaneous organic human whim (pray at shrine, admire carriage, warm by hearth)
+      // Spontaneous organic human whim (pray at shrine, visit tavern/well, tend wheat farm)
       const whimRoll = nextCitizenRand(ecs, c);
       const carryType = ecs.citizenCarryType[c] ?? 0;
       const carryQty = ecs.citizenCarryQty[c] ?? 0;
 
       if (carryQty > 0 && nextIntent !== IntentionId.Pelear) {
         const isFood = carryType === ResourceId.Carne || carryType === ResourceId.Pescado || carryType === ResourceId.Comida;
-        const dropPos = nextCitizenRand(ecs, c) < 0.72 ? marketPos : isFood ? granaryPos : lumberPos;
-        ecs.citizenTargetX[c] = dropPos.x;
-        ecs.citizenTargetY[c] = dropPos.y;
+        const dropPos = nextCitizenRand(ecs, c) < 0.58 ? marketPos : isFood ? granaryPos : lumberPos;
+        ecs.citizenTargetX[c] = dropPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.1;
+        ecs.citizenTargetY[c] = dropPos.y + 1.15;
       } else if (!hasThreat && whimRoll < 0.08 && shrinePos.id >= 0) {
         // Spontaneous visit to the Shrine to pray!
-        ecs.citizenTargetX[c] = shrinePos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.2;
-        ecs.citizenTargetY[c] = shrinePos.y + 1.2;
+        ecs.citizenTargetX[c] = shrinePos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.0;
+        ecs.citizenTargetY[c] = shrinePos.y + 1.35;
         ecs.citizenIntention[c] = IntentionId.Celebrar;
+      } else if (!hasThreat && !isNight && whimRoll >= 0.08 && whimRoll < 0.16 && tavernPos.id >= 0) {
+        ecs.citizenTargetX[c] = tavernPos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.0;
+        ecs.citizenTargetY[c] = tavernPos.y + 1.45;
+        ecs.citizenIntention[c] = IntentionId.Celebrar;
+      } else if (!hasThreat && !isNight && whimRoll >= 0.16 && whimRoll < 0.22 && wellPos.id >= 0) {
+        ecs.citizenTargetX[c] = wellPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.6;
+        ecs.citizenTargetY[c] = wellPos.y + 1.05;
+        ecs.citizenIntention[c] = IntentionId.Charlar;
       } else {
         switch (nextIntent) {
           case IntentionId.Trabajar: {
             const role = (ecs.citizenRole[c] ?? RoleId.Recolector) as RoleId;
             if (role === RoleId.Comerciante) {
               ecs.citizenTargetX[c] = marketPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.4;
-              ecs.citizenTargetY[c] = marketPos.y + 0.8;
+              ecs.citizenTargetY[c] = marketPos.y + 1.1;
             } else if (role === RoleId.Alcalde) {
               const pickBld = Math.floor(nextCitizenRand(ecs, c) * Math.max(1, ecs.buildingCount));
               if ((ecs.bldActive[pickBld] ?? 0) === 1 && (ecs.bldKind[pickBld] ?? 0) <= BuildingKind.House) {
-                ecs.citizenTargetX[c] = (ecs.bldX[pickBld] ?? 0) + 0.8;
-                ecs.citizenTargetY[c] = (ecs.bldY[pickBld] ?? 0) + 0.8;
+                ecs.citizenTargetX[c] = (ecs.bldX[pickBld] ?? hallPos.x) + 1.1;
+                ecs.citizenTargetY[c] = (ecs.bldY[pickBld] ?? hallPos.y) + 1.1;
               } else {
-                ecs.citizenTargetX[c] = (nextCitizenRand(ecs, c) - 0.5) * 5;
-                ecs.citizenTargetY[c] = (nextCitizenRand(ecs, c) - 0.5) * 5;
+                ecs.citizenTargetX[c] = hallPos.x + (nextCitizenRand(ecs, c) - 0.5) * 6;
+                ecs.citizenTargetY[c] = hallPos.y + (nextCitizenRand(ecs, c) - 0.5) * 6;
               }
+            } else if (farmPos.id >= 0 && nextCitizenRand(ecs, c) < 0.35) {
+              // Walk right into player's Wheat Farm to tend & harvest crops!
+              ecs.citizenTargetX[c] = farmPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.8;
+              ecs.citizenTargetY[c] = farmPos.y + (nextCitizenRand(ecs, c) - 0.5) * 1.8;
+            } else if (smithyPos.id >= 0 && role === RoleId.Constructor && nextCitizenRand(ecs, c) < 0.32) {
+              ecs.citizenTargetX[c] = smithyPos.x + 0.6;
+              ecs.citizenTargetY[c] = smithyPos.y + 1.3;
             } else {
               const needStone = ledger.getBalance('TOWN_TREASURY', ResourceId.Piedra) < 18;
               const needFood = ledger.getBalance('TOWN_TREASURY', ResourceId.Comida) < 16;
@@ -544,25 +702,34 @@ export function stepCitizensSimulation(
                     ? STONE_PROPS
                     : TREE_PROPS;
               const propTarget = chunks.findNearestProp(cx, cy, propKinds, 22, tick);
-              if (propTarget) {
+              if (propTarget && isWalkableOrBridge(ecs, chunks, propTarget.wx, propTarget.wy, tick)) {
                 ecs.citizenTargetX[c] = propTarget.wx;
                 ecs.citizenTargetY[c] = propTarget.wy;
               } else {
                 const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
-                ecs.citizenTargetX[c] = Math.cos(ang) * (palisadeRadius + 5);
-                ecs.citizenTargetY[c] = Math.sin(ang) * (palisadeRadius + 5);
+                const r = 3.5 + nextCitizenRand(ecs, c) * 6.5;
+                const tx = hallPos.x + Math.cos(ang) * r;
+                const ty = hallPos.y + Math.sin(ang) * r;
+                if (isWalkableOrBridge(ecs, chunks, tx, ty, tick)) {
+                  ecs.citizenTargetX[c] = tx;
+                  ecs.citizenTargetY[c] = ty;
+                }
               }
             }
             break;
           }
           case IntentionId.Pescar: {
             const bank = chunks.findNearestRiverBank(cx, cy, 24, tick);
-            if (bank) {
-              ecs.citizenTargetX[c] = bank.wx;
-              ecs.citizenTargetY[c] = bank.wy;
+            if (bank && chunks.isWalkable(bank.wx, bank.wy, tick)) {
+              // Stand strictly on the DRY riverbank, slightly pulled away from water edge
+              const pullX = bank.wx + (bank.wx - bank.waterX) * 0.28;
+              const pullY = bank.wy + (bank.wy - bank.waterY) * 0.28;
+              ecs.citizenTargetX[c] = chunks.isWalkable(pullX, pullY, tick) ? pullX : bank.wx;
+              ecs.citizenTargetY[c] = chunks.isWalkable(pullX, pullY, tick) ? pullY : bank.wy;
             } else {
-              ecs.citizenTargetX[c] = 10.5;
-              ecs.citizenTargetY[c] = (nextCitizenRand(ecs, c) - 0.5) * 10;
+              ecs.citizenIntention[c] = IntentionId.Trabajar;
+              ecs.citizenTargetX[c] = hallPos.x + (nextCitizenRand(ecs, c) - 0.5) * 6;
+              ecs.citizenTargetY[c] = hallPos.y + (nextCitizenRand(ecs, c) - 0.5) * 6;
             }
             break;
           }
@@ -573,7 +740,10 @@ export function stepCitizensSimulation(
               if ((ecs.wildActive[w] ?? 0) === 0) continue;
               const wsp = (ecs.wildSpecies[w] ?? 0) as WildlifeSpecies;
               if (wsp === WildlifeSpecies.Wolf && (ecs.traitBrave[c] ?? 50) < 60) continue;
-              const d2 = (cx - (ecs.wildX[w] ?? 0)) ** 2 + (cy - (ecs.wildY[w] ?? 0)) ** 2;
+              const wx = ecs.wildX[w] ?? 0;
+              const wy = ecs.wildY[w] ?? 0;
+              if (!isWalkableOrBridge(ecs, chunks, wx, wy, tick)) continue;
+              const d2 = (cx - wx) ** 2 + (cy - wy) ** 2;
               if (d2 < bestD2) {
                 bestD2 = d2;
                 bestWild = w;
@@ -584,67 +754,83 @@ export function stepCitizensSimulation(
               ecs.citizenTargetY[c] = ecs.wildY[bestWild] ?? cy;
             } else {
               const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
-              ecs.citizenTargetX[c] = Math.cos(ang) * (palisadeRadius + 9);
-              ecs.citizenTargetY[c] = Math.sin(ang) * (palisadeRadius + 9);
+              const tx = hallPos.x + Math.cos(ang) * (palisadeRadius + 5);
+              const ty = hallPos.y + Math.sin(ang) * (palisadeRadius + 5);
+              if (isWalkableOrBridge(ecs, chunks, tx, ty, tick)) {
+                ecs.citizenTargetX[c] = tx;
+                ecs.citizenTargetY[c] = ty;
+              }
             }
             break;
           }
           case IntentionId.Construir: {
             if (incompleteSite) {
-              ecs.citizenTargetX[c] = incompleteSite.x + 0.7;
-              ecs.citizenTargetY[c] = incompleteSite.y + 0.7;
+              ecs.citizenTargetX[c] = incompleteSite.x + (c % 2 === 0 ? 1.15 : -1.15);
+              ecs.citizenTargetY[c] = incompleteSite.y + 1.1;
             } else {
-              ecs.citizenTargetX[c] = lumberPos.x;
-              ecs.citizenTargetY[c] = lumberPos.y;
+              ecs.citizenTargetX[c] = lumberPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.4;
+              ecs.citizenTargetY[c] = lumberPos.y + 1.15;
             }
             break;
           }
           case IntentionId.Patrullar: {
             const patrolAng = (tick * 0.004 + c * 1.9) % (Math.PI * 2);
-            const r = palisadeRadius + 0.6;
-            const px = Math.cos(patrolAng) * r;
-            const py = Math.sin(patrolAng) * r;
-            if (chunks.isWalkable(px, py, tick)) {
+            const r = Math.max(5.5, palisadeRadius * 0.82);
+            const px = hallPos.x + Math.cos(patrolAng) * r;
+            const py = hallPos.y + Math.sin(patrolAng) * r;
+            if (isWalkableOrBridge(ecs, chunks, px, py, tick)) {
               ecs.citizenTargetX[c] = px;
               ecs.citizenTargetY[c] = py;
             } else {
-              ecs.citizenTargetX[c] = Math.cos(patrolAng) * (palisadeRadius - 1.5);
-              ecs.citizenTargetY[c] = Math.sin(patrolAng) * (palisadeRadius - 1.5);
+              const rx = hallPos.x + Math.cos(patrolAng + 1.2) * 4.5;
+              const ry = hallPos.y + Math.sin(patrolAng + 1.2) * 4.5;
+              if (isWalkableOrBridge(ecs, chunks, rx, ry, tick)) {
+                ecs.citizenTargetX[c] = rx;
+                ecs.citizenTargetY[c] = ry;
+              }
             }
             break;
           }
           case IntentionId.Descansar: {
             if (hasCompleteHome && homeId >= 0) {
-              ecs.citizenTargetX[c] = (ecs.bldX[homeId] ?? 0) + 0.3;
-              ecs.citizenTargetY[c] = (ecs.bldY[homeId] ?? 0) + 0.5;
+              // Walk right to the front doorstep of their home so they can step inside & sleep!
+              ecs.citizenTargetX[c] = (ecs.bldX[homeId] ?? hallPos.x) + ((c % 3) - 1) * 0.25;
+              ecs.citizenTargetY[c] = (ecs.bldY[homeId] ?? hallPos.y) + 1.08;
+            } else if (tavernPos.id >= 0) {
+              ecs.citizenTargetX[c] = tavernPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.6;
+              ecs.citizenTargetY[c] = tavernPos.y + 1.45;
             } else {
+              // Homeless citizens gather warmly around the Founding Campfire / TownHall hearth
               const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
-              ecs.citizenTargetX[c] = Math.cos(ang) * 2.5;
-              ecs.citizenTargetY[c] = Math.sin(ang) * 2.5;
+              ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 2.2;
+              ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 2.2;
             }
             break;
           }
           case IntentionId.Charlar: {
-            if (chatPartner >= 0) {
-              ecs.citizenTargetX[c] = (ecs.citizenX[chatPartner] ?? 0) + 0.85;
-              ecs.citizenTargetY[c] = ecs.citizenY[chatPartner] ?? 0;
+            if (chatPartner >= 0 && (ecs.citizenInsideHome[chatPartner] ?? 0) === 0) {
+              ecs.citizenTargetX[c] = (ecs.citizenX[chatPartner] ?? hallPos.x) + 0.95;
+              ecs.citizenTargetY[c] = ecs.citizenY[chatPartner] ?? hallPos.y;
+            } else if (wellPos.id >= 0) {
+              ecs.citizenTargetX[c] = wellPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.8;
+              ecs.citizenTargetY[c] = wellPos.y + 1.1;
             } else {
-              ecs.citizenTargetX[c] = (nextCitizenRand(ecs, c) - 0.5) * 6;
-              ecs.citizenTargetY[c] = (nextCitizenRand(ecs, c) - 0.5) * 6;
+              ecs.citizenTargetX[c] = hallPos.x + (nextCitizenRand(ecs, c) - 0.5) * 6;
+              ecs.citizenTargetY[c] = hallPos.y + (nextCitizenRand(ecs, c) - 0.5) * 6;
             }
             break;
           }
           case IntentionId.Cortejar: {
-            if (courtPartner >= 0) {
-              ecs.citizenTargetX[c] = ecs.citizenX[courtPartner] ?? 0;
-              ecs.citizenTargetY[c] = ecs.citizenY[courtPartner] ?? 0;
+            if (courtPartner >= 0 && (ecs.citizenInsideHome[courtPartner] ?? 0) === 0) {
+              ecs.citizenTargetX[c] = ecs.citizenX[courtPartner] ?? hallPos.x;
+              ecs.citizenTargetY[c] = ecs.citizenY[courtPartner] ?? hallPos.y;
             }
             break;
           }
           case IntentionId.Ayudar: {
-            if (hungryNeighbor >= 0) {
-              ecs.citizenTargetX[c] = ecs.citizenX[hungryNeighbor] ?? 0;
-              ecs.citizenTargetY[c] = ecs.citizenY[hungryNeighbor] ?? 0;
+            if (hungryNeighbor >= 0 && (ecs.citizenInsideHome[hungryNeighbor] ?? 0) === 0) {
+              ecs.citizenTargetX[c] = ecs.citizenX[hungryNeighbor] ?? hallPos.x;
+              ecs.citizenTargetY[c] = ecs.citizenY[hungryNeighbor] ?? hallPos.y;
             }
             break;
           }
@@ -652,47 +838,44 @@ export function stepCitizensSimulation(
             if (hasThreat) {
               ecs.citizenTargetX[c] = threatX;
               ecs.citizenTargetY[c] = threatY;
-            } else if (chatPartner >= 0) {
-              ecs.citizenTargetX[c] = ecs.citizenX[chatPartner] ?? 0;
-              ecs.citizenTargetY[c] = ecs.citizenY[chatPartner] ?? 0;
+            } else if (chatPartner >= 0 && (ecs.citizenInsideHome[chatPartner] ?? 0) === 0) {
+              ecs.citizenTargetX[c] = ecs.citizenX[chatPartner] ?? hallPos.x;
+              ecs.citizenTargetY[c] = ecs.citizenY[chatPartner] ?? hallPos.y;
             }
             break;
           }
           case IntentionId.Celebrar: {
-            if (shrinePos.id >= 0 && nextCitizenRand(ecs, c) < 0.55) {
+            if (tavernPos.id >= 0 && nextCitizenRand(ecs, c) < 0.55) {
+              ecs.citizenTargetX[c] = tavernPos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.2;
+              ecs.citizenTargetY[c] = tavernPos.y + 1.45;
+            } else if (shrinePos.id >= 0 && nextCitizenRand(ecs, c) < 0.6) {
               ecs.citizenTargetX[c] = shrinePos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.4;
-              ecs.citizenTargetY[c] = shrinePos.y + 1.1;
+              ecs.citizenTargetY[c] = shrinePos.y + 1.35;
             } else {
               const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
-              ecs.citizenTargetX[c] = Math.cos(ang) * 3.2;
-              ecs.citizenTargetY[c] = Math.sin(ang) * 3.2;
+              ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 3.4;
+              ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 3.4;
             }
             break;
           }
           case IntentionId.Pasear:
           default: {
             const roll = nextCitizenRand(ecs, c);
-            if (roll < 0.36 && (ecs.traitBrave[c] ?? 50) >= 48) {
-              const scoutAng = nextCitizenRand(ecs, c) * Math.PI * 2;
-              const scoutDist = palisadeRadius + 8 + nextCitizenRand(ecs, c) * 14;
-              const sx = Math.cos(scoutAng) * scoutDist;
-              const sy = Math.sin(scoutAng) * scoutDist;
-              if (chunks.isWalkable(sx, sy, tick)) {
-                ecs.citizenTargetX[c] = sx;
-                ecs.citizenTargetY[c] = sy;
+            const scoutAng = nextCitizenRand(ecs, c) * Math.PI * 2;
+            const scoutDist =
+              roll < 0.35 && (ecs.traitBrave[c] ?? 50) >= 48
+                ? palisadeRadius + 4 + nextCitizenRand(ecs, c) * 9
+                : 2.2 + nextCitizenRand(ecs, c) * Math.max(5.5, palisadeRadius + 1.0);
+            const sx = hallPos.x + Math.cos(scoutAng) * scoutDist;
+            const sy = hallPos.y + Math.sin(scoutAng) * scoutDist;
+            if (isWalkableOrBridge(ecs, chunks, sx, sy, tick)) {
+              ecs.citizenTargetX[c] = sx;
+              ecs.citizenTargetY[c] = sy;
+              if (roll < 0.35) {
                 chunks.ensureRegion(sx, sy, 1, tick);
                 if (nextCitizenRand(ecs, c) < 0.25) {
                   ecs.memories.addCitizenMemory(c, tick, MemoryKind.ScoutDiscovery, -1, 3, Math.round(scoutDist));
                 }
-              }
-            } else {
-              const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
-              const r = 2 + nextCitizenRand(ecs, c) * (palisadeRadius + 2.5);
-              const sx = Math.cos(ang) * r;
-              const sy = Math.sin(ang) * r;
-              if (chunks.isWalkable(sx, sy, tick)) {
-                ecs.citizenTargetX[c] = sx;
-                ecs.citizenTargetY[c] = sy;
               }
             }
             break;
@@ -701,13 +884,43 @@ export function stepCitizensSimulation(
       }
     }
 
-    // 3. Soft Physical Separation (prevents crowding onto the same pixel) + Smooth Locomotion + Water Contact Ripples
+    // 3. Water-Escape Safety Net + Soft Physical Separation + Smooth Multi-Angle Steering + Bridge Crossing!
+    const currentlyInWater = chunks.isWater(cx, cy, tick) && !isOnBridge(ecs, cx, cy);
+    if (currentlyInWater) {
+      // Immediately rescue any citizen touching water onto the closest dry bank tile!
+      const dry = findNearestDryLand(ecs, chunks, cx, cy, tick);
+      const escX = dry ? dry.x : hallPos.x;
+      const escY = dry ? dry.y : hallPos.y;
+      const edx = escX - cx;
+      const edy = escY - cy;
+      const edist = Math.hypot(edx, edy);
+      if (edist > 0.05) {
+        const escStep = Math.min(edist, 2.55 * SIM_DT);
+        cx += (edx / edist) * escStep;
+        cy += (edy / edist) * escStep;
+        ecs.citizenX[c] = cx;
+        ecs.citizenY[c] = cy;
+        ecs.citizenVx[c] = (edx / edist) * 2.55;
+        ecs.citizenVy[c] = (edy / edist) * 2.55;
+        ecs.citizenFacing[c] = edx >= 0 ? 1 : -1;
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + escStep * 5.0) % (Math.PI * 2);
+        if ((tick + c) % 7 === 0) ecs.spawnWaterRipple(cx, cy, tick, 0.85);
+      }
+      if (!chunks.isWater(cx, cy, tick)) {
+        // Once safely ashore, re-pick a fresh dry errand immediately
+        ecs.citizenIntentUntil[c] = 0;
+      }
+      syncCitizenHeldItem(ecs, c, isNight);
+      ecs.citizenEmotion[c] = computeCitizenEmotion(ecs, c, tick);
+      continue;
+    }
+
     let sepX = 0;
     let sepY = 0;
     spatial.queryRadius(cx, cy, 0.85, neighborScratch);
     for (let i = 0; i < neighborScratch.length; i++) {
       const other = neighborScratch[i] ?? -1;
-      if (other < 0 || other === c) continue;
+      if (other < 0 || other === c || (ecs.citizenInsideHome[other] ?? 0) === 1) continue;
       const ddx = cx - (ecs.citizenX[other] ?? cx);
       const ddy = cy - (ecs.citizenY[other] ?? cy);
       const d2 = ddx * ddx + ddy * ddy;
@@ -724,93 +937,141 @@ export function stepCitizensSimulation(
     const dy = ty - cy;
     const dist = Math.hypot(dx, dy);
 
-    if (dist > 0.16) {
+    if (dist > 0.42) {
       const role = (ecs.citizenRole[c] ?? 0) as RoleId;
       const isChosen = (ecs.citizenChosen[c] ?? 0) === 1;
-      const baseSpeed = isChosen ? 2.35 : role === RoleId.Guardia || role === RoleId.Cazador ? 2.15 : 1.78;
+      const baseSpeed = isChosen ? 2.6 : role === RoleId.Guardia || role === RoleId.Cazador ? 2.38 : 2.08;
       const step = Math.min(dist, baseSpeed * SIM_DT);
-      const nx = cx + ((dx / dist) * step + sepX * SIM_DT);
-      const ny = cy + ((dy / dist) * step + sepY * SIM_DT);
-      const tileSample = chunks.sampleTile(nx, ny, tick);
-      const canWade = tileSample.tile === TileKind.ShallowWater && (onExpedition || (ecs.citizenIntention[c] ?? 0) === IntentionId.Pescar);
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const nx = cx + (ux * step + sepX * SIM_DT);
+      const ny = cy + (uy * step + sepY * SIM_DT);
 
-      if (chunks.isWalkable(nx, ny, tick) || canWade) {
-        const wadeSlow = canWade ? 0.65 : 1.0;
-        cx = cx + (nx - cx) * wadeSlow;
-        cy = cy + (ny - cy) * wadeSlow;
+      if (isWalkableOrBridge(ecs, chunks, nx, ny, tick)) {
+        cx = nx;
+        cy = ny;
         ecs.citizenX[c] = cx;
         ecs.citizenY[c] = cy;
-        ecs.citizenVx[c] = (dx / dist) * baseSpeed * wadeSlow;
-        ecs.citizenVy[c] = (dy / dist) * baseSpeed * wadeSlow;
-        ecs.citizenFacing[c] = dx >= 0 ? 1 : -1;
-        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + step * 4.7) % (Math.PI * 2);
+        ecs.citizenVx[c] = ux * baseSpeed;
+        ecs.citizenVy[c] = uy * baseSpeed;
+        ecs.citizenFacing[c] = ux >= 0 ? 1 : -1;
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + step * 5.0) % (Math.PI * 2);
 
-        // Real physical water contact ripples when wading shallow water or stepping right on wet bank!
-        if (canWade && (tick + c) % 6 === 0) {
-          ecs.spawnWaterRipple(cx, cy, tick, 0.9);
-          if ((tick + c) % 18 === 0) audioEvents.push({ kind: 'splash', intensity: 0.35 });
-        } else if (tileSample.tile === TileKind.Sand && (tick + c) % 14 === 0) {
-          // If stepping immediately beside water, create a gentle shoreline contact ripple
-          if (chunks.isWater(cx + 0.8, cy, tick)) ecs.spawnWaterRipple(cx + 0.8, cy, tick, 0.5);
-          else if (chunks.isWater(cx - 0.8, cy, tick)) ecs.spawnWaterRipple(cx - 0.8, cy, tick, 0.5);
+        const tileSample = chunks.sampleTile(cx, cy, tick);
+        if (tileSample.tile === TileKind.Sand && (tick + c) % 14 === 0) {
+          if (chunks.isWater(cx + 0.85, cy, tick)) ecs.spawnWaterRipple(cx + 0.85, cy, tick, 0.5);
+          else if (chunks.isWater(cx - 0.85, cy, tick)) ecs.spawnWaterRipple(cx - 0.85, cy, tick, 0.5);
         }
 
-        if (!canWade && (tick + c) % 12 === 0 && Math.hypot(cx, cy) < palisadeRadius + 8) {
+        if ((tick + c) % 12 === 0 && Math.hypot(cx - hallPos.x, cy - hallPos.y) < palisadeRadius + 8) {
           ecs.stepFootpath(cx, cy);
         }
       } else {
-        const perpX = cx + (-dy / dist) * step;
-        const perpY = cy + (dx / dist) * step;
-        if (chunks.isWalkable(perpX, perpY, tick)) {
-          ecs.citizenX[c] = perpX;
-          ecs.citizenY[c] = perpY;
-        } else {
-          ecs.citizenTargetX[c] = 0;
-          ecs.citizenTargetY[c] = 0;
+        // Smooth tangential slide around riverbanks & cliffs (+45°, -45°, +90°, -90°)
+        const baseAng = Math.atan2(uy, ux);
+        const slideSign = c % 2 === 0 ? 1 : -1;
+        const offsets = [0.78 * slideSign, -0.78 * slideSign, 1.45 * slideSign, -1.45 * slideSign];
+        let slid = false;
+        for (const off of offsets) {
+          const sx = cx + Math.cos(baseAng + off) * step;
+          const sy = cy + Math.sin(baseAng + off) * step;
+          if (isWalkableOrBridge(ecs, chunks, sx, sy, tick)) {
+            cx = sx;
+            cy = sy;
+            ecs.citizenX[c] = cx;
+            ecs.citizenY[c] = cy;
+            ecs.citizenVx[c] = Math.cos(baseAng + off) * baseSpeed * 0.85;
+            ecs.citizenVy[c] = Math.sin(baseAng + off) * baseSpeed * 0.85;
+            ecs.citizenFacing[c] = Math.cos(baseAng + off) >= 0 ? 1 : -1;
+            ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + step * 4.5) % (Math.PI * 2);
+            slid = true;
+            break;
+          }
+        }
+        if (!slid) {
+          // Target is across an unbridged river: turn back toward reachable village hub & pick a new dry errand!
+          const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
+          ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 3.8;
+          ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 3.8;
+          ecs.citizenIntentUntil[c] = tick + 18;
         }
       }
-    } else if (!onExpedition) {
-      // 4. Arrival Action Resolution & Village Theater Triggers
-      ecs.citizenVx[c] = 0;
-      ecs.citizenVy[c] = 0;
+    }
+
+    // 4. Arrival & Proximity Action Resolution (runs cleanly near buildings even outside solid collision radius!)
+    if (!onExpedition && dist <= 1.55) {
+      if (dist <= 0.45) {
+        ecs.citizenVx[c] = 0;
+        ecs.citizenVy[c] = 0;
+      }
       const intent = (ecs.citizenIntention[c] ?? IntentionId.Pasear) as IntentionId;
       const carryType = ecs.citizenCarryType[c] ?? 0;
       const carryQty = ecs.citizenCarryQty[c] ?? 0;
 
-      if (carryQty > 0 && Math.hypot(cx - marketPos.x, cy - marketPos.y) < 2.2) {
+      if (carryQty > 0 && Math.hypot(cx - marketPos.x, cy - marketPos.y) < 2.6) {
         const resId = carryType as ResourceId;
         const sale = market.sellToMarket(ledger, resId, carryQty, taxRate, insidePalisade, tick);
         ecs.citizenCoin[c] = (ecs.citizenCoin[c] ?? 0) + sale.coinsEarned;
         ecs.citizenCarryType[c] = 0;
         ecs.citizenCarryQty[c] = 0;
+        ecs.citizenIntentUntil[c] = 0; // Immediately head out for next task!
         if (sale.coinsEarned > 0) {
           audioEvents.push({ kind: 'bell', intensity: 0.45 });
           ecs.memories.addCitizenMemory(c, tick, MemoryKind.TradeFair, -1, 4, sale.coinsEarned);
         }
       } else if (
         carryQty > 0 &&
-        (Math.hypot(cx - granaryPos.x, cy - granaryPos.y) < 2.2 ||
-          Math.hypot(cx - lumberPos.x, cy - lumberPos.y) < 2.2)
+        (Math.hypot(cx - granaryPos.x, cy - granaryPos.y) < 2.6 ||
+          Math.hypot(cx - lumberPos.x, cy - lumberPos.y) < 2.6 ||
+          Math.hypot(cx - hallPos.x, cy - hallPos.y) < 2.6)
       ) {
         ledger.transfer('CITIZEN_WALLET', 'TOWN_TREASURY', carryType as ResourceId, carryQty, tick, 'Depósito comunal');
         ecs.citizenCarryType[c] = 0;
         ecs.citizenCarryQty[c] = 0;
+        ecs.citizenIntentUntil[c] = 0; // Immediately head out for next task!
       } else if (intent === IntentionId.Descansar) {
-        ecs.needFatigue[c] = clamp100((ecs.needFatigue[c] ?? 50) + 0.55);
-        ecs.needWarmth[c] = clamp100((ecs.needWarmth[c] ?? 50) + 0.35);
-      } else if (intent === IntentionId.Pescar && (tick + c) % 15 === 0) {
+        if (hasCompleteHome && homeId >= 0) {
+          const hx = ecs.bldX[homeId] ?? hallPos.x;
+          const hy = ecs.bldY[homeId] ?? hallPos.y;
+          if (Math.hypot(cx - hx, cy - hy) < 1.95 && (isNight || (ecs.needFatigue[c] ?? 100) < 68)) {
+            // Physically step INSIDE the house to sleep peacefully!
+            ecs.citizenInsideHome[c] = 1;
+            ecs.citizenX[c] = hx;
+            ecs.citizenY[c] = hy;
+            ecs.citizenVx[c] = 0;
+            ecs.citizenVy[c] = 0;
+            ecs.citizenHeldItem[c] = HeldItemKind.None;
+            ecs.citizenHasTorch[c] = 0;
+            ecs.citizenEmotion[c] = EmotionId.Sereno;
+            continue;
+          }
+        }
+        ecs.needFatigue[c] = clamp100((ecs.needFatigue[c] ?? 50) + 0.65);
+        ecs.needWarmth[c] = clamp100((ecs.needWarmth[c] ?? 50) + 0.45);
+      } else if (intent === IntentionId.Pescar && (tick + c) % 18 === 0) {
         if (ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Pescado, 2, tick, 'Pesca fluvial')) {
           ecs.citizenCarryType[c] = ResourceId.Pescado;
           ecs.citizenCarryQty[c] = (ecs.citizenCarryQty[c] ?? 0) + 2;
           ecs.citizenActionSwing[c] = 1.0;
-          ecs.startTheater(TheaterKind.Fishing, cx, cy, c, -1, tick, 80);
+          ecs.startTheater(TheaterKind.Fishing, cx, cy, c, -1, tick, 65);
           ecs.spawnWaterRipple(cx + (ecs.citizenFacing[c] ?? 1) * 1.1, cy, tick, 1.0);
           ecs.memories.addCitizenMemory(c, tick, MemoryKind.FishCatch, -1, 4, 2);
+          ecs.citizenIntentUntil[c] = tick + 66; // Carry catch home right after fishing!
         }
       } else if (intent === IntentionId.Trabajar && (tick + c) % 15 === 0) {
         const role = (ecs.citizenRole[c] ?? RoleId.Recolector) as RoleId;
-        if (role === RoleId.Comerciante) {
-          ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 55);
+        if (farmPos.id >= 0 && Math.hypot(cx - farmPos.x, cy - farmPos.y) < 2.4) {
+          // Tend & harvest golden wheat right from the Wheat Farm!
+          if (ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Comida, 2, tick, 'Siega de trigo')) {
+            ecs.citizenCarryType[c] = ResourceId.Comida;
+            ecs.citizenCarryQty[c] = 2;
+            ecs.citizenActionSwing[c] = 1.0;
+            ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 40);
+            ecs.citizenIntentUntil[c] = tick + 42;
+          }
+        } else if (role === RoleId.Comerciante) {
+          ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 45);
+          ecs.citizenIntentUntil[c] = tick + 48;
         } else {
           const harvested = chunks.harvestProp(cx, cy, tick);
           if (harvested === PropKind.OakTree || harvested === PropKind.PineTree || harvested === PropKind.BirchTree) {
@@ -818,30 +1079,33 @@ export function stepCitizensSimulation(
             ecs.citizenCarryType[c] = ResourceId.Madera;
             ecs.citizenCarryQty[c] = 3;
             ecs.citizenActionSwing[c] = 1.0;
-            ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 45);
+            ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 42);
+            ecs.citizenIntentUntil[c] = tick + 44;
           } else if (harvested === PropKind.RockOutcrop) {
             ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Piedra, 2, tick, 'Extracción de piedra');
             ecs.citizenCarryType[c] = ResourceId.Piedra;
             ecs.citizenCarryQty[c] = 2;
             ecs.citizenActionSwing[c] = 1.0;
-            ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 45);
+            ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 42);
+            ecs.citizenIntentUntil[c] = tick + 44;
           } else if (harvested === PropKind.BerryBush) {
             ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Comida, 2, tick, 'Recolección de bayas');
             ecs.citizenCarryType[c] = ResourceId.Comida;
             ecs.citizenCarryQty[c] = 2;
             ecs.citizenActionSwing[c] = 0.8;
+            ecs.citizenIntentUntil[c] = tick + 20;
           }
         }
       } else if (
         intent === IntentionId.Construir &&
         incompleteSite &&
-        Math.hypot(cx - incompleteSite.x, cy - incompleteSite.y) < 2.2
+        Math.hypot(cx - incompleteSite.x, cy - incompleteSite.y) < 2.5
       ) {
         if ((tick + c) % 10 === 0) {
-          const workBonus = (ecs.citizenRole[c] ?? 0) === RoleId.Constructor ? 16 : 9;
+          const workBonus = (ecs.citizenRole[c] ?? 0) === RoleId.Constructor ? 16 : 10;
           ecs.citizenActionSwing[c] = 1.0;
           advanceBuildingConstruction(ecs, incompleteSite.id, workBonus, tick, day, audioEvents);
-          ecs.startTheater(TheaterKind.Crafting, incompleteSite.x, incompleteSite.y, c, -1, tick, 40);
+          ecs.startTheater(TheaterKind.Crafting, incompleteSite.x, incompleteSite.y, c, -1, tick, 36);
         }
       } else if (intent === IntentionId.Cazar || intent === IntentionId.Pelear) {
         // Bow hunters fire real arrows at range!

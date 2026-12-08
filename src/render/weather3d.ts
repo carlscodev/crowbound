@@ -233,16 +233,29 @@ export class WeatherAndPreview3D {
         const isSculpt =
           activeTool === 'sculpt_flatten' || activeTool === 'sculpt_raise' || activeTool === 'sculpt_lower';
         const isFound = activeTool === 'found';
-        const radius = isFound ? 6.5 : isSculpt ? 3.2 : isGridSnap ? 0.65 : activeTool === 'build_lantern' ? 0.5 : 1.05;
+        const isChop = activeTool === 'chop_tree';
+        const radius = isFound
+          ? 6.5
+          : isSculpt
+            ? 3.2
+            : isChop
+              ? 2.2
+              : isGridSnap
+                ? 0.65
+                : activeTool === 'build_lantern'
+                  ? 0.5
+                  : 1.05;
 
         const colorHex =
           activeTool === 'demolish'
             ? 0xf05c5c
-            : activeTool === 'upgrade' || isFound
-              ? 0xf7cf56
-              : isSculpt
-                ? 0x76c2f5
-                : 0x76e39b;
+            : isChop
+              ? 0xf59e42
+              : activeTool === 'upgrade' || isFound
+                ? 0xf7cf56
+                : isSculpt
+                  ? 0x76c2f5
+                  : 0x76e39b;
 
         this.previewMat.color.setHex(colorHex);
         this.previewMesh.position.set(px, py, pz);

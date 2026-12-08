@@ -168,6 +168,12 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         sendSnapshot();
         break;
       }
+      case 'clearNatureAt': {
+        if (!engine) break;
+        engine.clearNatureAt(msg.worldX, msg.worldY, msg.radius ?? 2.1);
+        sendSnapshot();
+        break;
+      }
       case 'sculptTerrain': {
         if (!engine) break;
         engine.sculptTerrain(msg.mode, msg.worldX, msg.worldY, msg.radius);

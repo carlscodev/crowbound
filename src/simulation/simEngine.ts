@@ -60,6 +60,7 @@ import { seedInitialWildlife, stepWildlifeEcology } from '../ecology/wildlife.ts
 import { ChunkManager } from '../world/chunkManager.ts';
 import { SpatialGrid } from '../world/spatialGrid.ts';
 import {
+  clearPlayerNatureAt,
   demolishPlayerAt,
   foundVillageAt,
   movePlayerBuilding,
@@ -1034,6 +1035,19 @@ export class SimEngine {
     );
   }
 
+  clearNatureAt(worldX: number, worldY: number, radius = 2.2): number {
+    return clearPlayerNatureAt(
+      this.ecs,
+      this.chunks,
+      this.ledger,
+      worldX,
+      worldY,
+      radius,
+      this.tick,
+      this.pendingAudio,
+    );
+  }
+
   sculptTerrain(mode: SculptMode, worldX: number, worldY: number, radius = 3.2): number {
     return sculptPlayerTerrain(this.ecs, this.seed, mode, worldX, worldY, radius, this.tick, this.pendingAudio);
   }
@@ -1174,6 +1188,7 @@ export class SimEngine {
         emotion: (this.ecs.citizenEmotion[c] ?? 1) as CitizenSnapshot['emotion'],
         intention: (this.ecs.citizenIntention[c] ?? 9) as CitizenSnapshot['intention'],
         homeId,
+        insideHome: (this.ecs.citizenInsideHome[c] ?? 0) === 1,
         spouseId: this.ecs.citizenSpouseId[c] ?? -1,
         coin: this.ecs.citizenCoin[c] ?? 0,
         carryType: this.ecs.citizenCarryType[c] ?? 0,
@@ -1464,6 +1479,7 @@ export class SimEngine {
       theaters,
       footpaths,
       terrainEdits,
+      clearedProps: this.chunks.getVisualPropOverrides(),
       chronicle: this.ecs.chronicle.slice(-24).reverse(),
       recentLedger: this.ledger.getHistory().slice(-20).reverse(),
       audioEvents,

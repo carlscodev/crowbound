@@ -74,6 +74,7 @@ declare global {
       upgradeBuilding: (buildingId: number) => void;
       moveBuilding: (buildingId: number, wx: number, wy: number) => void;
       demolishAt: (wx: number, wy: number, buildingId?: number) => void;
+      clearNatureAt: (wx: number, wy: number, radius?: number) => void;
       sculptTerrain: (mode: SculptMode, wx: number, wy: number, radius?: number) => void;
       foundVillage: (wx?: number, wy?: number) => void;
       guidePioneers: (wx: number, wy: number) => void;
@@ -344,6 +345,10 @@ async function boot(): Promise<void> {
           postWorker({ type: 'sculptTerrain', mode: 'lower', worldX: wpos.wx, worldY: wpos.wy, radius: 3.0 });
           return;
         }
+        if (activeTool === 'chop_tree') {
+          postWorker({ type: 'clearNatureAt', worldX: wpos.wx, worldY: wpos.wy, radius: 2.2 });
+          return;
+        }
         if (activeTool === 'demolish') {
           const picked = pickEntityAtScreen3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight, latestSnapshot);
           const bId = picked?.kind === 'building' ? picked.id : undefined;
@@ -409,12 +414,21 @@ async function boot(): Promise<void> {
     hoverWorld = { wx: wp.wx, wz: wp.wy };
   });
 
-  // Tactile drag-to-draw walls (1-finger / left-drag draws Line, Square, Circle, Octagon or Freehand; 2-finger pinch still moves camera!)
+  // Tactile drag-to-draw walls (Line, Square, Circle, Octagon, Freehand) & drag-sweep tree clearing!
+  let lastChopX = Number.NaN;
+  let lastChopY = Number.NaN;
   camera.setPrimaryDragHooks({
-    shouldCapture: () => activeTool === 'build_wall' && !kingdomDrawer.isOpen() && latestSnapshot !== null,
+    shouldCapture: () =>
+      (activeTool === 'build_wall' || activeTool === 'chop_tree') && !kingdomDrawer.isOpen() && latestSnapshot !== null,
     onStart: (sx, sy) => {
       hud.closePopover();
       const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
+      if (activeTool === 'chop_tree') {
+        lastChopX = wp.wx;
+        lastChopY = wp.wy;
+        postWorker({ type: 'clearNatureAt', worldX: wp.wx, worldY: wp.wy, radius: 2.2 });
+        return;
+      }
       const startCell: WallGridCell = { x: Math.round(wp.wx), y: Math.round(wp.wy) };
       const shape = buildBar.getWallShape();
       wallDragState = {
@@ -426,8 +440,17 @@ async function boot(): Promise<void> {
       wallPreviewCells = evaluateWallPreview([startCell], shape, buildBar.getWallLevel());
     },
     onMove: (sx, sy) => {
-      if (!wallDragState) return;
       const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
+      hoverWorld = { wx: wp.wx, wz: wp.wy };
+      if (activeTool === 'chop_tree') {
+        if (!Number.isFinite(lastChopX) || Math.hypot(wp.wx - lastChopX, wp.wy - lastChopY) >= 1.15) {
+          lastChopX = wp.wx;
+          lastChopY = wp.wy;
+          postWorker({ type: 'clearNatureAt', worldX: wp.wx, worldY: wp.wy, radius: 2.2 });
+        }
+        return;
+      }
+      if (!wallDragState) return;
       const curCell: WallGridCell = { x: Math.round(wp.wx), y: Math.round(wp.wy) };
       if (wallDragState.shape === 'freehand') {
         const last = wallDragState.freehand[wallDragState.freehand.length - 1];
@@ -448,6 +471,11 @@ async function boot(): Promise<void> {
       wallPreviewCells = evaluateWallPreview(cells, wallDragState.shape, buildBar.getWallLevel());
     },
     onEnd: (sx, sy) => {
+      if (activeTool === 'chop_tree') {
+        lastChopX = Number.NaN;
+        lastChopY = Number.NaN;
+        return;
+      }
       if (!wallDragState) return;
       const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
       const endCell: WallGridCell = { x: Math.round(wp.wx), y: Math.round(wp.wy) };
@@ -484,6 +512,8 @@ async function boot(): Promise<void> {
       }
     },
     onCancel: () => {
+      lastChopX = Number.NaN;
+      lastChopY = Number.NaN;
       clearWallDrag();
     },
   });
@@ -839,6 +869,9 @@ async function boot(): Promise<void> {
     },
     demolishAt: (wx, wy, buildingId) => {
       postWorker({ type: 'demolishAt', worldX: wx, worldY: wy, buildingId });
+    },
+    clearNatureAt: (wx, wy, radius = 2.2) => {
+      postWorker({ type: 'clearNatureAt', worldX: wx, worldY: wy, radius });
     },
     sculptTerrain: (mode, wx, wy, radius = 3.4) => {
       postWorker({ type: 'sculptTerrain', mode, worldX: wx, worldY: wy, radius });

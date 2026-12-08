@@ -51,11 +51,12 @@ const TOOL_BUTTONS: readonly { id: ArchitectTool; label: string; cat: BuildCateg
   { id: 'sculpt_flatten', label: 'Aplanar', cat: 'terreno', hint: 'Toca el suelo para aplanar una meseta uniforme lista para edificar.' },
   { id: 'sculpt_raise', label: 'Montaña', cat: 'terreno', hint: 'Toca repetidamente para elevar colinas voxel y picos nevados.' },
   { id: 'sculpt_lower', label: 'Cavar', cat: 'terreno', hint: 'Toca para cavar valles o fosos hasta el nivel del agua.' },
+  { id: 'chop_tree', label: 'Talar Árbol', cat: 'terreno', hint: 'Toca o arrastra sobre árboles, rocas o arbustos para demolerlos y ganar +2 Madera.' },
   // Gestión
   { id: 'explore', label: 'Explorar', cat: 'gestion', hint: 'Toca aldeanos, edificios o el río.' },
   { id: 'upgrade', label: 'Mejorar', cat: 'gestion', hint: 'Toca Campamento/Concejo (N1-N4), Casa (N1-N4), Torre (N1-N3) o Muralla (N1-N6).' },
   { id: 'move', label: 'Mover', cat: 'gestion', hint: 'Toca primero el edificio a mover y luego su nuevo emplazamiento.' },
-  { id: 'demolish', label: 'Demoler', cat: 'gestion', hint: 'Demuele edificios, murallas, árboles o rocas recuperando materiales.' },
+  { id: 'demolish', label: 'Demoler', cat: 'gestion', hint: 'Toca edificios, murallas, árboles o rocas para demolerlos y recuperar materiales.' },
   { id: 'found', label: 'Trasladar', cat: 'gestion', hint: 'Traslada tu aldea a una nueva meseta.' },
 ];
 

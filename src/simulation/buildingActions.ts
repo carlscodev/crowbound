@@ -246,6 +246,23 @@ export function placePlayerBuilding(
     return { ok: false, buildingId: -1, reason: 'Límite máximo de edificaciones alcanzado.' };
   }
 
+  // Immediately welcome homeless settlers & their spouses into player-built houses so they sleep indoors!
+  if (kind === BuildingKind.House) {
+    const cap = HOUSE_TIERS[Math.max(0, Math.min(HOUSE_TIERS.length - 1, level - 1))]?.capacity ?? 2;
+    let occ = 0;
+    for (let c = 0; c < ecs.citizenCount && occ < cap; c++) {
+      if ((ecs.citizenActive[c] ?? 0) === 0 || (ecs.citizenHomeId[c] ?? -1) >= 0) continue;
+      ecs.citizenHomeId[c] = bId;
+      occ++;
+      const spouse = ecs.citizenSpouseId[c] ?? -1;
+      if (spouse >= 0 && occ < cap && (ecs.citizenActive[spouse] ?? 0) === 1 && (ecs.citizenHomeId[spouse] ?? -1) < 0) {
+        ecs.citizenHomeId[spouse] = bId;
+        occ++;
+      }
+    }
+    ecs.bldOccupants[bId] = occ;
+  }
+
   ecs.spawnFxBurst(FxBurstKind.Abundance, x, y, tick, 24);
   audioEvents.push({ kind: 'hammer', intensity: 0.8 });
   ecs.addChronicle(tick, day, `Se construye ${BUILDING_LABELS[kind]} en el valle.`, 'positive');
@@ -528,10 +545,11 @@ export function demolishPlayerAt(
     const lvl = ecs.bldLevel[targetId] ?? 1;
     ecs.bldActive[targetId] = 0;
 
-    // Release any citizen living in this demolished house
+    // Release any citizen living or sleeping in this demolished house
     for (let c = 0; c < ecs.citizenCount; c++) {
       if ((ecs.citizenHomeId[c] ?? -1) === targetId) {
         ecs.citizenHomeId[c] = -1;
+        ecs.citizenInsideHome[c] = 0;
       }
     }
 
@@ -550,23 +568,96 @@ export function demolishPlayerAt(
     return { ok: true, demolishedKind: BUILDING_LABELS[kind] };
   }
 
-  // Otherwise clear natural prop (tree / rock / bush / stump) at tapped tile!
-  const tx = Math.floor(worldX);
-  const ty = Math.floor(worldY);
-  const sample = chunks.sampleTile(tx + 0.5, ty + 0.5, tick);
-  if (sample.prop !== PropKind.None) {
-    chunks.clearPropAt(tx, ty, tick);
-    if (sample.prop === PropKind.RockOutcrop) {
-      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 2, tick, 'Despeje de roca');
-    } else {
-      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 2, tick, 'Despeje de terreno');
+  // Otherwise search within 1.85 tiles for the closest tree / rock / bush / stump (compensates for tall 3D tree canopies!)
+  const cx = Math.floor(worldX);
+  const cy = Math.floor(worldY);
+  let bestTx = 0;
+  let bestTy = 0;
+  let bestProp = PropKind.None;
+  let bestDist2 = 1.85 * 1.85;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const tx = cx + dx;
+      const ty = cy + dy;
+      const d2 = (tx + 0.5 - worldX) ** 2 + (ty + 0.5 - worldY) ** 2;
+      if (d2 > bestDist2) continue;
+      const sample = chunks.sampleTile(tx + 0.5, ty + 0.5, tick);
+      if (sample.prop !== PropKind.None) {
+        bestDist2 = d2;
+        bestTx = tx;
+        bestTy = ty;
+        bestProp = sample.prop;
+      }
     }
-    ecs.spawnFxBurst(FxBurstKind.Clash, tx + 0.5, ty + 0.5, tick, 16);
-    audioEvents.push({ kind: 'demolish', intensity: 0.55 });
-    return { ok: true, demolishedKind: 'Terreno despejado' };
+  }
+
+  if (bestProp !== PropKind.None) {
+    chunks.clearPropAt(bestTx, bestTy, tick);
+    if (bestProp === PropKind.RockOutcrop) {
+      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 2, tick, 'Despeje de roca');
+    } else if (bestProp === PropKind.BerryBush) {
+      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Comida, 1, tick, 'Despeje de arbusto');
+    } else {
+      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 2, tick, 'Tala de árbol');
+    }
+    ecs.spawnFxBurst(FxBurstKind.Clash, bestTx + 0.5, bestTy + 0.5, tick, 16);
+    audioEvents.push({ kind: 'demolish', intensity: 0.6 });
+    return { ok: true, demolishedKind: 'Árbol / terreno despejado' };
   }
 
   return { ok: false, demolishedKind: '' };
+}
+
+/**
+ * Dedicated tree & obstacle clearing brush: removes all trees, stumps, rocks & bushes inside radius
+ * and awards exact closed-loop wood / stone / food directly to TOWN_TREASURY.
+ */
+export function clearPlayerNatureAt(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  ledger: ResourceLedger,
+  worldX: number,
+  worldY: number,
+  radius: number,
+  tick: number,
+  audioEvents: AudioCue[],
+): number {
+  const r = Math.max(1.0, Math.min(4.5, radius));
+  const rCeil = Math.ceil(r);
+  const cx = Math.floor(worldX);
+  const cy = Math.floor(worldY);
+  let cleared = 0;
+  let woodGained = 0;
+  let stoneGained = 0;
+  let foodGained = 0;
+
+  for (let dy = -rCeil; dy <= rCeil; dy++) {
+    for (let dx = -rCeil; dx <= rCeil; dx++) {
+      const tx = cx + dx;
+      const ty = cy + dy;
+      if (Math.hypot(tx + 0.5 - worldX, ty + 0.5 - worldY) > r) continue;
+      const sample = chunks.sampleTile(tx + 0.5, ty + 0.5, tick);
+      if (sample.prop === PropKind.None) continue;
+      chunks.clearPropAt(tx, ty, tick);
+      cleared++;
+      if (sample.prop === PropKind.RockOutcrop) {
+        stoneGained += 2;
+      } else if (sample.prop === PropKind.BerryBush) {
+        foodGained += 1;
+      } else {
+        woodGained += 2;
+      }
+    }
+  }
+
+  if (cleared > 0) {
+    if (woodGained > 0) ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, woodGained, tick, 'Tala de árboles');
+    if (stoneGained > 0) ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, stoneGained, tick, 'Despeje de rocas');
+    if (foodGained > 0) ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Comida, foodGained, tick, 'Despeje de arbustos');
+    ecs.spawnFxBurst(FxBurstKind.Clash, worldX, worldY, tick, 16);
+    audioEvents.push({ kind: 'demolish', intensity: 0.65 });
+  }
+  return cleared;
 }
 
 export function sculptPlayerTerrain(

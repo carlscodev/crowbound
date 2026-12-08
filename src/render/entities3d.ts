@@ -893,8 +893,9 @@ export class LivingEntities3D {
       }
     };
 
-    // 1. Citizens (including the 2 Founding Pioneer Couples!)
+    // 1. Citizens (including the 2 Founding Pioneer Couples! Citizens sleeping indoors stay cozily inside their house)
     for (const c of snapshot.citizens) {
+      if (c.insideHome) continue;
       const isChild = c.sexAge === SexAge.Child;
       pushVoxelHumanoidIK({
         key: `c:${c.id}`,

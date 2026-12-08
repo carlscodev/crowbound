@@ -460,6 +460,7 @@ export type ArchitectTool =
   | 'sculpt_flatten'
   | 'sculpt_raise'
   | 'sculpt_lower'
+  | 'chop_tree'
   | 'move'
   | 'upgrade'
   | 'demolish';

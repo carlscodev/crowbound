@@ -48,6 +48,7 @@ export interface SerializedCitizens {
   ageTicks: number[];
   role: number[];
   homeId: number[];
+  insideHome?: number[];
   spouseId: number[];
   coin: number[];
   carryType: number[];
@@ -230,6 +231,7 @@ export class EcsWorld {
   readonly citizenAgeTicks = new Uint32Array(MAX_CITIZENS);
   readonly citizenRole = new Uint8Array(MAX_CITIZENS);
   readonly citizenHomeId = new Int16Array(MAX_CITIZENS);
+  readonly citizenInsideHome = new Uint8Array(MAX_CITIZENS);
   readonly citizenSpouseId = new Int16Array(MAX_CITIZENS);
   readonly citizenCoin = new Int32Array(MAX_CITIZENS);
   readonly citizenCarryType = new Uint8Array(MAX_CITIZENS);
@@ -438,6 +440,7 @@ export class EcsWorld {
     this.citizenLlmSpeech.fill('');
     this.citizenActive.fill(0);
     this.citizenHomeId.fill(-1);
+    this.citizenInsideHome.fill(0);
     this.citizenSpouseId.fill(-1);
     this.citizenLlmIntention.fill(-1);
     this.citizenTheaterId.fill(-1);
@@ -548,6 +551,7 @@ export class EcsWorld {
     this.citizenAgeTicks[idx] = params.sexAge === SexAge.Child ? 6000 : 28000;
     this.citizenRole[idx] = params.role;
     this.citizenHomeId[idx] = -1;
+    this.citizenInsideHome[idx] = 0;
     this.citizenSpouseId[idx] = -1;
     this.citizenCoin[idx] = params.coin;
     this.citizenCarryType[idx] = 0;
@@ -952,6 +956,7 @@ export class EcsWorld {
       this.citizenTargetY,
       this.citizenRole,
       this.citizenHomeId,
+      this.citizenInsideHome,
       this.citizenSpouseId,
       this.citizenCoin,
       this.citizenCarryType,
@@ -1035,6 +1040,7 @@ export class EcsWorld {
       ageTicks: Array.from(this.citizenAgeTicks),
       role: Array.from(this.citizenRole),
       homeId: Array.from(this.citizenHomeId),
+      insideHome: Array.from(this.citizenInsideHome),
       spouseId: Array.from(this.citizenSpouseId),
       coin: Array.from(this.citizenCoin),
       carryType: Array.from(this.citizenCarryType),
@@ -1096,6 +1102,8 @@ export class EcsWorld {
     this.citizenAgeTicks.set(d.ageTicks);
     this.citizenRole.set(d.role);
     this.citizenHomeId.set(d.homeId);
+    if (d.insideHome) this.citizenInsideHome.set(d.insideHome);
+    else this.citizenInsideHome.fill(0);
     this.citizenSpouseId.set(d.spouseId);
     this.citizenCoin.set(d.coin);
     this.citizenCarryType.set(d.carryType);

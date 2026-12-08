@@ -46,6 +46,52 @@ export class ChunkManager {
     return Array.from(this.depletedOverrides.entries());
   }
 
+  getVisualPropOverrides(): Array<{ x: number; y: number; stump: boolean }> {
+    const out: Array<{ x: number; y: number; stump: boolean }> = [];
+    for (const [k, v] of this.depletedOverrides.entries()) {
+      if (v.charges > 0) continue;
+      const comma = k.indexOf(',');
+      if (comma < 0) continue;
+      const x = Number(k.slice(0, comma));
+      const y = Number(k.slice(comma + 1));
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      out.push({ x, y, stump: v.charges === 0 });
+    }
+    return out;
+  }
+
+  syncVisualPropOverrides(entries: ReadonlyArray<{ x: number; y: number; stump: boolean }>): boolean {
+    let changed = entries.length !== this.depletedOverrides.size;
+    if (!changed) {
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i]!;
+        const existing = this.depletedOverrides.get(`${e.x},${e.y}`);
+        const wantCharges = e.stump ? 0 : -1;
+        if (!existing || existing.charges !== wantCharges) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return false;
+
+    this.depletedOverrides.clear();
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i]!;
+      this.depletedOverrides.set(`${e.x},${e.y}`, {
+        charges: e.stump ? 0 : -1,
+        regenTick: Number.MAX_SAFE_INTEGER,
+      });
+    }
+    for (const chunk of this.chunks.values()) {
+      const fresh = generateChunk(this.seed, chunk.cx, chunk.cy, chunk.lastTouchedTick);
+      chunk.props.set(fresh.props);
+      chunk.propCharges.set(fresh.propCharges);
+      this.applyOverridesToChunk(chunk);
+    }
+    return true;
+  }
+
   deserializeOverrides(entries: Array<[string, { charges: number; regenTick: number }]>): void {
     this.depletedOverrides.clear();
     for (const [k, v] of entries) {
