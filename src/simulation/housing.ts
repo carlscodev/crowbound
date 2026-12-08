@@ -283,38 +283,39 @@ export function buildPalisadeRing(
   initialComplete: boolean,
   tick: number,
 ): void {
-  const segmentCount = Math.max(28, Math.round(radius * 4.2));
-  for (let i = 0; i < segmentCount; i++) {
-    const ang = (i / segmentCount) * Math.PI * 2;
-    const wx = Math.round(Math.cos(ang) * radius * 2) * 0.5;
-    const wy = Math.round(Math.sin(ang) * radius * 2) * 0.5;
+  // Trace a continuous 4-connected integer-grid castle perimeter (ZERO gaps between wall segments!)
+  const r = Math.max(7, Math.round(radius));
+  const coords: Array<{ x: number; y: number; isGate: boolean }> = [];
 
-    // Skip water tiles (river forms a natural barrier)
-    if (!chunks.isWalkable(wx, wy, tick)) continue;
+  for (let x = -r; x <= r; x++) {
+    coords.push({ x, y: -r, isGate: x === 0 });
+    coords.push({ x, y: r, isGate: x === 0 });
+  }
+  for (let y = -r + 1; y <= r - 1; y++) {
+    coords.push({ x: -r, y, isGate: y === 0 });
+    coords.push({ x: r, y, isGate: y === 0 });
+  }
 
-    // Avoid overlapping existing buildings
+  for (let i = 0; i < coords.length; i++) {
+    const pt = coords[i]!;
+    if (!chunks.isWalkable(pt.x, pt.y, tick)) continue;
+
     let overlap = false;
     for (let b = 0; b < ecs.buildingCount; b++) {
       if ((ecs.bldActive[b] ?? 0) === 0) continue;
-      if (Math.hypot(wx - (ecs.bldX[b] ?? 0), wy - (ecs.bldY[b] ?? 0)) < 0.92) {
+      if (Math.hypot(pt.x - (ecs.bldX[b] ?? 0), pt.y - (ecs.bldY[b] ?? 0)) < 0.72) {
         overlap = true;
         break;
       }
     }
     if (overlap) continue;
 
-    // Place 4 cardinal gates (N, E, S, W)
-    const isGate =
-      i === 0 ||
-      i === Math.floor(segmentCount * 0.25) ||
-      i === Math.floor(segmentCount * 0.5) ||
-      i === Math.floor(segmentCount * 0.75);
-
     ecs.spawnBuilding({
-      kind: isGate ? BuildingKind.Gate : BuildingKind.Palisade,
-      x: wx,
-      y: wy,
+      kind: pt.isGate ? BuildingKind.Gate : BuildingKind.Palisade,
+      x: pt.x,
+      y: pt.y,
       stage: initialComplete ? 3 : 1,
+      level: 1,
       ownerId: -1,
       insidePerimeter: true,
       variant: i % 2,

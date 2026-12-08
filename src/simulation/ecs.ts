@@ -14,6 +14,7 @@ import {
   MAX_PETS,
   MAX_PROJECTILES,
   MAX_RAIDERS,
+  MAX_TERRAIN_EDITS,
   MAX_THEATER_EVENTS,
   MAX_TRIBES,
   MAX_TRIBE_MEMBERS,
@@ -190,6 +191,7 @@ export interface SerializedBuildings {
   x: number[];
   y: number[];
   stage: number[];
+  level?: number[];
   progress: number[];
   ownerId: number[];
   insidePerimeter: number[];
@@ -350,12 +352,14 @@ export class EcsWorld {
   readonly rippleTick = new Uint32Array(MAX_WATER_RIPPLES);
   readonly rippleStrength = new Float32Array(MAX_WATER_RIPPLES);
 
-  // Physical Projectiles (arrows / sacred fire bolts)
+  // Physical Projectiles (arrows / sacred fire bolts with 3D ballistic gravity)
   readonly projActive = new Uint8Array(MAX_PROJECTILES);
   readonly projX = new Float32Array(MAX_PROJECTILES);
   readonly projY = new Float32Array(MAX_PROJECTILES);
+  readonly projZ = new Float32Array(MAX_PROJECTILES);
   readonly projVx = new Float32Array(MAX_PROJECTILES);
   readonly projVy = new Float32Array(MAX_PROJECTILES);
+  readonly projVz = new Float32Array(MAX_PROJECTILES);
   readonly projKind = new Uint8Array(MAX_PROJECTILES);
   readonly projTtl = new Uint16Array(MAX_PROJECTILES);
 
@@ -399,6 +403,7 @@ export class EcsWorld {
   readonly bldX = new Float32Array(MAX_BUILDINGS);
   readonly bldY = new Float32Array(MAX_BUILDINGS);
   readonly bldStage = new Uint8Array(MAX_BUILDINGS);
+  readonly bldLevel = new Uint8Array(MAX_BUILDINGS);
   readonly bldProgress = new Float32Array(MAX_BUILDINGS);
   readonly bldOwnerId = new Int16Array(MAX_BUILDINGS);
   readonly bldInside = new Uint8Array(MAX_BUILDINGS);
@@ -415,6 +420,9 @@ export class EcsWorld {
   readonly theaterActorB = new Int16Array(MAX_THEATER_EVENTS);
   readonly theaterStartTick = new Uint32Array(MAX_THEATER_EVENTS);
   readonly theaterEndTick = new Uint32Array(MAX_THEATER_EVENTS);
+
+  // Sparse terrain elevation deltas (sculpted hills, mountains, flattened terraces, moats)
+  readonly terrainEditMap = new Map<string, number>();
 
   // Footpaths & Chronicle
   readonly footpathMap = new Map<string, FootpathCell>();
@@ -488,12 +496,14 @@ export class EcsWorld {
 
     this.buildingCount = 0;
     this.bldActive.fill(0);
+    this.bldLevel.fill(1);
     this.bldOwnerId.fill(-1);
 
     this.theaterActive.fill(0);
     this.theaterActorA.fill(-1);
     this.theaterActorB.fill(-1);
 
+    this.terrainEditMap.clear();
     this.footpathMap.clear();
     this.chronicle.length = 0;
   }
@@ -737,8 +747,10 @@ export class EcsWorld {
         this.projActive[i] = 1;
         this.projX[i] = x;
         this.projY[i] = y;
+        this.projZ[i] = 1.05;
         this.projVx[i] = vx;
         this.projVy[i] = vy;
+        this.projVz[i] = 3.2;
         this.projKind[i] = kind;
         this.projTtl[i] = ttl;
         return;
@@ -811,6 +823,7 @@ export class EcsWorld {
     x: number;
     y: number;
     stage: number;
+    level?: number;
     ownerId: number;
     insidePerimeter: boolean;
     variant: number;
@@ -828,6 +841,7 @@ export class EcsWorld {
     this.bldX[idx] = params.x;
     this.bldY[idx] = params.y;
     this.bldStage[idx] = params.stage;
+    this.bldLevel[idx] = Math.max(1, params.level ?? 1);
     this.bldProgress[idx] = params.stage >= 3 ? 100 : params.stage * 34;
     this.bldOwnerId[idx] = params.ownerId;
     this.bldInside[idx] = params.insidePerimeter ? 1 : 0;
@@ -836,6 +850,24 @@ export class EcsWorld {
     this.bldOccupants[idx] = 0;
     if (idx >= this.buildingCount) this.buildingCount = idx + 1;
     return idx;
+  }
+
+  setTerrainEdit(tx: number, ty: number, delta: number): void {
+    const q = Math.round(Math.max(-2.2, Math.min(6.0, delta)) * 20) / 20;
+    const key = `${tx},${ty}`;
+    if (Math.abs(q) < 0.03) {
+      this.terrainEditMap.delete(key);
+      return;
+    }
+    if (!this.terrainEditMap.has(key) && this.terrainEditMap.size >= MAX_TERRAIN_EDITS) {
+      const oldest = this.terrainEditMap.keys().next().value;
+      if (oldest !== undefined) this.terrainEditMap.delete(oldest);
+    }
+    this.terrainEditMap.set(key, q);
+  }
+
+  getTerrainEdit(tx: number, ty: number): number {
+    return this.terrainEditMap.get(`${tx},${ty}`) ?? 0;
   }
 
   startTheater(
@@ -1321,6 +1353,7 @@ export class EcsWorld {
       x: Array.from(this.bldX),
       y: Array.from(this.bldY),
       stage: Array.from(this.bldStage),
+      level: Array.from(this.bldLevel),
       progress: Array.from(this.bldProgress),
       ownerId: Array.from(this.bldOwnerId),
       insidePerimeter: Array.from(this.bldInside),
@@ -1337,6 +1370,8 @@ export class EcsWorld {
     this.bldX.set(d.x);
     this.bldY.set(d.y);
     this.bldStage.set(d.stage);
+    this.bldLevel.fill(1);
+    if (d.level) this.bldLevel.set(d.level);
     this.bldProgress.set(d.progress);
     this.bldOwnerId.set(d.ownerId);
     this.bldInside.set(d.insidePerimeter);

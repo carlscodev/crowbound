@@ -1,8 +1,61 @@
 import * as THREE from 'three';
 import { hashCoords } from '../core/rng.ts';
+import type { TerrainEditCell } from '../core/types.ts';
 import { fbm2D, riverSignedDistance } from '../world/noise.ts';
 
 export const WATER_LEVEL = -0.05;
+
+// Sparse runtime mirror of deterministic terrain sculpting edits synced from snapshots
+const ACTIVE_TERRAIN_EDITS = new Map<number, number>();
+let terrainEditsVersion = 0;
+let lastEditsChecksum = '';
+
+function editKey(tx: number, ty: number): number {
+  return ((tx + 2048) << 12) | ((ty + 2048) & 0xfff);
+}
+
+export function syncTerrainEdits(edits: readonly TerrainEditCell[]): number {
+  let sig = String(edits.length);
+  if (edits.length > 0) {
+    const first = edits[0]!;
+    const last = edits[edits.length - 1]!;
+    let sum = 0;
+    for (let i = 0; i < edits.length; i++) {
+      sum += edits[i]!.delta * (i + 1);
+    }
+    sig += `:${first.tx},${first.ty}:${last.tx},${last.ty}:${Math.round(sum * 20)}`;
+  }
+  if (sig === lastEditsChecksum) return terrainEditsVersion;
+  lastEditsChecksum = sig;
+  ACTIVE_TERRAIN_EDITS.clear();
+  for (const e of edits) {
+    ACTIVE_TERRAIN_EDITS.set(editKey(e.tx, e.ty), e.delta);
+  }
+  terrainEditsVersion++;
+  return terrainEditsVersion;
+}
+
+export function getTerrainEditsVersion(): number {
+  return terrainEditsVersion;
+}
+
+export function sampleTerrainEditDelta(wx: number, wz: number): number {
+  if (ACTIVE_TERRAIN_EDITS.size === 0) return 0;
+  const x0 = Math.floor(wx);
+  const z0 = Math.floor(wz);
+  const fx = wx - x0;
+  const fz = wz - z0;
+
+  const d00 = ACTIVE_TERRAIN_EDITS.get(editKey(x0, z0)) ?? 0;
+  const d10 = ACTIVE_TERRAIN_EDITS.get(editKey(x0 + 1, z0)) ?? 0;
+  const d01 = ACTIVE_TERRAIN_EDITS.get(editKey(x0, z0 + 1)) ?? 0;
+  const d11 = ACTIVE_TERRAIN_EDITS.get(editKey(x0 + 1, z0 + 1)) ?? 0;
+  if (d00 === 0 && d10 === 0 && d01 === 0 && d11 === 0) return 0;
+
+  const a = d00 + (d10 - d00) * fx;
+  const b = d01 + (d11 - d01) * fx;
+  return a + (b - a) * fz;
+}
 
 export interface ColoredPart {
   geometry: THREE.BufferGeometry;
@@ -20,10 +73,6 @@ const TMP_EULER = new THREE.Euler();
 const TMP_SCALE = new THREE.Vector3();
 const TMP_COLOR = new THREE.Color();
 
-/**
- * Merges multiple transformed procedural BufferGeometries into a single vertex-colored
- * BufferGeometry so complex handcrafted 3D models render in 1 InstancedMesh draw call.
- */
 export function mergeColoredGeometries(parts: readonly ColoredPart[]): THREE.BufferGeometry {
   const prepared: Array<{ geom: THREE.BufferGeometry; color: THREE.Color }> = [];
   let totalVerts = 0;
@@ -71,7 +120,6 @@ export function mergeColoredGeometries(parts: readonly ColoredPart[]): THREE.Buf
       normals[i3 + 1] = normAttr.getY(i);
       normals[i3 + 2] = normAttr.getZ(i);
 
-      // Subtle vertical ambient occlusion tint on lower vertices for rich diorama depth
       const yShade = 0.92 + Math.min(0.14, Math.max(-0.08, posAttr.getY(i) * 0.08));
       colors[i3] = Math.min(1, item.color.r * yShade);
       colors[i3 + 1] = Math.min(1, item.color.g * yShade);
@@ -97,51 +145,43 @@ export function mergeColoredGeometries(parts: readonly ColoredPart[]): THREE.Buf
 }
 
 /**
- * Deterministic continuous 3D ground height matching ChunkGenerator biomes & river SDF
- * so terrain, buildings, props, citizens, animals, carriages and water align seamlessly.
+ * Deterministic continuous 3D ground height combining base biomes, river SDF,
+ * organic rolling hills, AND player-sculpted mountains / flattened plateaus!
  */
 export function sampleTerrainHeight(seed: number, wx: number, wz: number): number {
   const distOrigin = Math.hypot(wx, wz);
   const rDist = riverSignedDistance(seed, wx, wz);
   const effectiveRiver = distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
 
-  // Riverbed carved smoothly below WATER_LEVEL (-0.05)
+  let baseH: number;
   if (effectiveRiver < 0) {
     const depthNorm = Math.min(1, -effectiveRiver / 2.25);
-    return -0.08 - depthNorm * depthNorm * 0.82;
+    baseH = -0.08 - depthNorm * depthNorm * 0.82;
+  } else {
+    const bankBlend = Math.min(1, effectiveRiver / 1.35);
+    const elevNoise = fbm2D(seed ^ 0x1b873593, wx * 0.042, wz * 0.042, 4);
+    const micro = (fbm2D(seed ^ 0x517cc1b7, wx * 0.22, wz * 0.22, 2) - 0.5) * 0.14;
+    const villageFlatten = Math.min(1, Math.max(0, (distOrigin - 7.5) / 6.0));
+
+    let landY = 0.08 + micro * (0.45 + 0.55 * villageFlatten);
+    if (elevNoise > 0.60) {
+      const h = (elevNoise - 0.60) / 0.40;
+      landY += h * 1.45 * villageFlatten;
+    }
+    if (elevNoise > 0.80) {
+      const c = (elevNoise - 0.80) / 0.20;
+      landY += c * 1.25 * villageFlatten;
+    }
+    baseH = -0.06 + (landY + 0.06) * (0.25 + 0.75 * bankBlend);
   }
 
-  // Smooth bank rise immediately beside the river
-  const bankBlend = Math.min(1, effectiveRiver / 1.35);
-  const elevNoise = fbm2D(seed ^ 0x1b873593, wx * 0.042, wz * 0.042, 4);
-  const micro = (fbm2D(seed ^ 0x517cc1b7, wx * 0.22, wz * 0.22, 2) - 0.5) * 0.09;
-
-  // Keep central settlement plateau gently sculpted and playable
-  const villageFlatten = Math.min(1, Math.max(0, (distOrigin - 7.5) / 6.0));
-
-  let landY = 0.08 + micro * (0.4 + 0.6 * villageFlatten);
-  if (elevNoise > 0.63) {
-    const h = (elevNoise - 0.63) / 0.37;
-    landY += h * 1.15 * villageFlatten;
-  }
-  if (elevNoise > 0.82) {
-    const c = (elevNoise - 0.82) / 0.18;
-    landY += c * 0.95 * villageFlatten;
-  }
-
-  return -0.06 + (landY + 0.06) * (0.25 + 0.75 * bankBlend);
+  return baseH + sampleTerrainEditDelta(wx, wz);
 }
 
-/**
- * Ground height clamped safely above shallow water bed for walking citizens/animals/carts.
- */
 export function sampleWalkHeight(seed: number, wx: number, wz: number): number {
   return Math.max(WATER_LEVEL - 0.16, sampleTerrainHeight(seed, wx, wz));
 }
 
-/**
- * Procedural deterministic micro-grain bump texture (zero external images, zero Math.random).
- */
 export function createProceduralGrainTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -155,7 +195,7 @@ export function createProceduralGrainTexture(): THREE.CanvasTexture {
       for (let x = 0; x < size; x++) {
         const h1 = (hashCoords(9011, x, y, 1) & 0xff) / 255;
         const h2 = (hashCoords(4327, x >> 1, y >> 1, 2) & 0xff) / 255;
-        const v = Math.round((0.55 + (h1 * 0.45 + h2 * 0.55 - 0.5) * 0.32) * 255);
+        const v = Math.round((0.55 + (h1 * 0.45 + h2 * 0.55 - 0.5) * 0.36) * 255);
         const i = (y * size + x) * 4;
         data[i] = v;
         data[i + 1] = v;

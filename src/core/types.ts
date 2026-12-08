@@ -10,10 +10,12 @@ import type {
   PetSpecies,
   ReligionId,
   RoleId,
+  SculptMode,
   SexAge,
   TheaterKind,
   TownPlanId,
   WeaponId,
+  WeatherKind,
   WildlifeSpecies,
 } from './constants.ts';
 
@@ -135,8 +137,10 @@ export interface WaterRippleSnapshot {
 export interface ProjectileSnapshot {
   x: number;
   y: number;
+  z: number; // Physical 3D height above ground under gravity
   vx: number;
   vy: number;
+  vz: number;
   kind: number; // 0=arrow, 1=firebolt
 }
 
@@ -180,12 +184,19 @@ export interface BuildingSnapshot {
   x: number;
   y: number;
   stage: number;
+  level: number; // 1..4 for Houses, 1..6 for Walls/Gates
   progress: number;
   ownerId: number;
   insidePerimeter: boolean;
   variant: number;
   occupants: number;
   stockQty: number;
+}
+
+export interface TerrainEditCell {
+  tx: number;
+  ty: number;
+  delta: number;
 }
 
 export interface TheaterSnapshot {
@@ -238,6 +249,13 @@ export interface WorldSnapshot {
   season: number; // 0..3
   speed: number; // 0, 1, 2, 4
   settlementName: string;
+  settlementX: number;
+  settlementY: number;
+  weather: WeatherKind;
+  weatherIntensity: number; // 0..1
+  windSpeed: number; // 0.3..2.4
+  windAngle: number; // radians
+  lightningFlash: number; // 0..1
   mayorPlan: TownPlanId;
   taxRate: number; // 0..25%
   palisadeRadius: number;
@@ -270,6 +288,7 @@ export interface WorldSnapshot {
   buildings: BuildingSnapshot[];
   theaters: TheaterSnapshot[];
   footpaths: FootpathCell[];
+  terrainEdits: TerrainEditCell[];
   chronicle: ChronicleEntry[];
   recentLedger: LedgerEntry[];
   audioEvents: AudioCue[];
@@ -278,7 +297,7 @@ export interface WorldSnapshot {
 }
 
 export interface AudioCue {
-  kind: 'bell' | 'hammer' | 'voice' | 'bark' | 'feast' | 'splash' | 'clash' | 'miracle';
+  kind: 'bell' | 'hammer' | 'voice' | 'bark' | 'feast' | 'splash' | 'clash' | 'miracle' | 'thunder' | 'demolish';
   intensity: number;
 }
 
@@ -321,6 +340,13 @@ export interface SerializedSimState {
   faith?: number;
   dominantReligion?: ReligionId;
   nextRaidTick?: number;
+  settlementX?: number;
+  settlementY?: number;
+  weather?: WeatherKind;
+  weatherTimer?: number;
+  weatherIntensity?: number;
+  windAngle?: number;
+  terrainEditsJson?: string;
   worldRngState: number;
   ledgerJson: string;
   citizensJson: string;
@@ -351,6 +377,13 @@ export type WorkerInMessage =
   | { type: 'launchMineExpedition' }
   | { type: 'triggerRaidTest' }
   | { type: 'spawnWaterSplash'; worldX: number; worldY: number; strength: number }
+  | { type: 'foundVillage'; worldX: number; worldY: number }
+  | { type: 'placeBuilding'; kind: BuildingKind; worldX: number; worldY: number; level?: number }
+  | { type: 'moveBuilding'; buildingId: number; worldX: number; worldY: number }
+  | { type: 'upgradeBuilding'; buildingId: number }
+  | { type: 'demolishAt'; worldX: number; worldY: number; buildingId?: number }
+  | { type: 'sculptTerrain'; mode: SculptMode; worldX: number; worldY: number; radius: number }
+  | { type: 'cycleWeather' }
   | { type: 'applyLlmDirectives'; directives: LlmVillageDirectives }
   | { type: 'recordPlayerChat'; targetKind: 'citizen' | 'tribeMember'; targetId: number; playerText: string; replyText: string }
   | { type: 'requestSave'; requestId: number }

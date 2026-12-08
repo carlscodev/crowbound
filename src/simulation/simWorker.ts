@@ -119,6 +119,48 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         engine.spawnWaterSplash(msg.worldX, msg.worldY, msg.strength);
         break;
       }
+      case 'foundVillage': {
+        if (!engine) break;
+        engine.foundVillage(msg.worldX, msg.worldY);
+        sendSnapshot();
+        break;
+      }
+      case 'placeBuilding': {
+        if (!engine) break;
+        engine.placeBuilding(msg.kind, msg.worldX, msg.worldY, msg.level ?? 1);
+        sendSnapshot();
+        break;
+      }
+      case 'moveBuilding': {
+        if (!engine) break;
+        engine.moveBuilding(msg.buildingId, msg.worldX, msg.worldY);
+        sendSnapshot();
+        break;
+      }
+      case 'upgradeBuilding': {
+        if (!engine) break;
+        engine.upgradeBuilding(msg.buildingId);
+        sendSnapshot();
+        break;
+      }
+      case 'demolishAt': {
+        if (!engine) break;
+        engine.demolishAt(msg.worldX, msg.worldY, msg.buildingId);
+        sendSnapshot();
+        break;
+      }
+      case 'sculptTerrain': {
+        if (!engine) break;
+        engine.sculptTerrain(msg.mode, msg.worldX, msg.worldY, msg.radius);
+        sendSnapshot();
+        break;
+      }
+      case 'cycleWeather': {
+        if (!engine) break;
+        engine.cycleWeather();
+        sendSnapshot();
+        break;
+      }
       case 'applyLlmDirectives': {
         if (!engine) break;
         engine.applyLlmDirectives(msg.directives);

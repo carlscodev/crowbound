@@ -334,6 +334,137 @@ body {
   right: max(12px, env(safe-area-inset-right));
 }
 
+.hud-corner-build {
+  right: calc(max(12px, env(safe-area-inset-right)) + 56px);
+}
+
+.hud-corner-btn.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(24, 34, 48, 0.92);
+}
+
+/* Transient Floating Architect Build & Terrain Sculpt Dock */
+.build-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 58px);
+  transform: translate(-50%, 14px);
+  width: min(740px, calc(100vw - 20px));
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--ease-ui), transform var(--ease-ui), visibility var(--ease-ui);
+  z-index: 32;
+}
+
+.build-dock.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.build-dock-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.build-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.3;
+  flex: 1;
+}
+
+.build-top-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.build-mini-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.build-mini-btn.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.wall-tier-row,
+.build-chip-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.wall-tier-row::-webkit-scrollbar,
+.build-chip-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.build-chip,
+.wall-tier-chip {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--ease-ui), background var(--ease-ui), color var(--ease-ui);
+}
+
+.wall-tier-chip {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.build-chip.is-active,
+.wall-tier-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #09090b;
+}
+
+.bld-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.action-btn.is-danger {
+  border-color: rgba(235, 92, 92, 0.48);
+  color: #f48c8c;
+}
+
 /* Contextual Bottom Sheet (max-height: 44dvh) */
 .bottom-sheet {
   position: fixed;

@@ -12,6 +12,7 @@ export class AmbientAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private windGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
   private unlocked = false;
   private muted = true;
   private dayTime = 0.35;
@@ -57,6 +58,7 @@ export class AmbientAudio {
       this.masterGain.gain.value = 0.16;
       this.masterGain.connect(this.ctx.destination);
       this.setupWindBed();
+      this.setupRainBed();
       this.unlocked = true;
       this.muted = false;
       void this.ctx.resume().catch(() => {});
@@ -112,14 +114,44 @@ export class AmbientAudio {
     src.start();
   }
 
-  update(dayTime: number, cues: readonly AudioCue[]): void {
+  private setupRainBed(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const length = this.ctx.sampleRate * 2;
+    const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = this.rng.range(-1, 1) * 0.5;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1850;
+    filter.Q.value = 0.65;
+
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0;
+
+    src.connect(filter);
+    filter.connect(this.rainGain);
+    this.rainGain.connect(this.masterGain);
+    src.start();
+  }
+
+  update(dayTime: number, cues: readonly AudioCue[], windSpeed = 0.6, rainIntensity = 0): void {
     this.dayTime = dayTime;
     if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
     const isNight = this.dayTime < 0.23 || this.dayTime > 0.78;
     if (this.windGain) {
-      this.windGain.gain.setTargetAtTime(isNight ? 0.16 : 0.24, now, 0.5);
+      const targetWind = (isNight ? 0.16 : 0.22) * Math.max(0.6, Math.min(2.2, windSpeed));
+      this.windGain.gain.setTargetAtTime(targetWind, now, 0.45);
+    }
+    if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(Math.max(0, Math.min(1, rainIntensity)) * 0.28, now, 0.6);
     }
 
     if (now >= this.nextAmbientAt) {
@@ -143,6 +175,8 @@ export class AmbientAudio {
       else if (cue.kind === 'splash') this.playWaterSplash(now, cue.intensity);
       else if (cue.kind === 'clash') this.playWeaponClash(now, cue.intensity);
       else if (cue.kind === 'miracle') this.playMiracleChord(now, cue.intensity);
+      else if (cue.kind === 'thunder') this.playThunder(now, cue.intensity);
+      else if (cue.kind === 'demolish') this.playDemolishThud(now, cue.intensity);
     }
   }
 
@@ -303,6 +337,42 @@ export class AmbientAudio {
       osc.start(t);
       osc.stop(t + 1.0);
     }
+  }
+
+  private playThunder(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(92, t);
+    osc.frequency.exponentialRampToValueAtTime(34, t + 1.4);
+    const lpf = this.ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 140;
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.28 * intensity, t + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.55);
+    osc.connect(lpf);
+    lpf.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 1.6);
+  }
+
+  private playDemolishThud(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, t);
+    osc.frequency.exponentialRampToValueAtTime(48, t + 0.18);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.18 * intensity, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.24);
   }
 
   destroy(): void {

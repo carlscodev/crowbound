@@ -145,18 +145,57 @@ export function stepExpeditionsAndCarriages(
 
     const tx = ecs.cartTargetX[i] ?? cx;
     const ty = ecs.cartTargetY[i] ?? cy;
-    const dx = tx - cx;
-    const dy = ty - cy;
-    const dist = Math.hypot(dx, dy);
+    let navX = tx;
+    let navY = ty;
+
+    // Smart Gate-aware steering: when crossing the walled castle perimeter, drive cleanly through the nearest Gate arch!
+    if (state === 1 || state === 3) {
+      const cartDistOrigin = Math.hypot(cx, cy);
+      const targetDistOrigin = Math.hypot(tx, ty);
+      const crossingOut = cartDistOrigin < 10.2 && targetDistOrigin > 10.5;
+      const crossingIn = cartDistOrigin > 8.6 && targetDistOrigin < 8.4;
+      if (crossingOut || crossingIn) {
+        let bestGateX = tx;
+        let bestGateY = ty;
+        let bestScore = Number.POSITIVE_INFINITY;
+        for (let b = 0; b < ecs.buildingCount; b++) {
+          if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Gate) {
+            const gx = ecs.bldX[b] ?? 0;
+            const gy = ecs.bldY[b] ?? 0;
+            const score = Math.hypot(gx - cx, gy - cy) + Math.hypot(gx - tx, gy - ty) * 0.65;
+            if (score < bestScore) {
+              bestScore = score;
+              bestGateX = gx;
+              bestGateY = gy;
+            }
+          }
+        }
+        // Align squarely on the gate centerline before exiting/entering so the wagon clears adjacent walls cleanly
+        const isVerticalGate = Math.abs(bestGateY) > Math.abs(bestGateX);
+        const lateralErr = isVerticalGate ? Math.abs(cx - bestGateX) : Math.abs(cy - bestGateY);
+        if (lateralErr > 0.35 && Math.hypot(cx - bestGateX, cy - bestGateY) > 0.6) {
+          navX = isVerticalGate ? bestGateX : bestGateX + (crossingOut ? -Math.sign(bestGateX) * 1.5 : Math.sign(bestGateX) * 1.5);
+          navY = isVerticalGate ? bestGateY + (crossingOut ? -Math.sign(bestGateY) * 1.5 : Math.sign(bestGateY) * 1.5) : bestGateY;
+        } else {
+          navX = bestGateX + (crossingOut ? Math.sign(bestGateX) * 2.2 : -Math.sign(bestGateX) * 2.2);
+          navY = bestGateY + (crossingOut ? Math.sign(bestGateY) * 2.2 : -Math.sign(bestGateY) * 2.2);
+        }
+      }
+    }
+
+    const dx = navX - cx;
+    const dy = navY - cy;
+    const distToNav = Math.hypot(dx, dy);
+    const dist = Math.hypot(tx - cx, ty - cy);
 
     if (state === 1 || state === 3) {
-      if (dist > 0.35) {
+      if (dist > 0.35 && distToNav > 0.05) {
         const tile = chunks.sampleTile(cx, cy, tick);
         const inWater = tile.tile === TileKind.ShallowWater || tile.tile === TileKind.DeepWater;
-        const speed = inWater ? 1.15 : 1.75;
-        const step = Math.min(dist, speed * SIM_DT);
-        const nx = cx + (dx / dist) * step;
-        const ny = cy + (dy / dist) * step;
+        const speed = inWater ? 1.25 : 1.9;
+        const step = Math.min(distToNav, speed * SIM_DT);
+        const nx = cx + (dx / distToNav) * step;
+        const ny = cy + (dy / distToNav) * step;
         ecs.cartX[i] = nx;
         ecs.cartY[i] = ny;
         ecs.cartFacing[i] = dx >= 0 ? 1 : -1;

@@ -832,6 +832,14 @@ export class LivingEntities3D {
       } else if (b.kind === BuildingKind.MineEntrance) {
         const rotY = Math.atan2(-b.x, -b.y);
         pushFire(b.x + Math.sin(rotY) * 0.75, gy + 1.05, b.y + Math.cos(rotY) * 0.75, 0.65, b.id + 2.3);
+      } else if (b.kind === BuildingKind.TorchPost) {
+        const rotY = (b.id * 1.1) % (Math.PI * 2);
+        const lx = b.x + Math.cos(rotY) * 0.20;
+        const lz = b.y - Math.sin(rotY) * 0.20;
+        pushFire(lx, gy + 1.48, lz, 0.56, b.id * 2.7);
+        if (dynamicLightsOut.length < 8) {
+          dynamicLightsOut.push({ x: lx, y: gy + 1.62, z: lz, color: 0xffb34d, intensity: 2.3, distance: 9.5 });
+        }
       }
 
       // Rising 3D Chimney Smoke from occupied Stage-3 Houses & Smithy!
@@ -839,15 +847,36 @@ export class LivingEntities3D {
         ((b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0) || b.kind === BuildingKind.Smithy) &&
         smokeCount + 3 <= 72
       ) {
-        const cx = b.kind === BuildingKind.Smithy ? b.x - 0.54 : b.x + 0.44;
-        const cz = b.kind === BuildingKind.Smithy ? b.y - 0.34 : b.y - 0.22;
-        const cy = b.kind === BuildingKind.Smithy ? gy + 2.30 : gy + 2.25;
+        const cx =
+          b.kind === BuildingKind.Smithy
+            ? b.x - 0.54
+            : b.level >= 4
+              ? b.x - 0.72
+              : b.level === 3
+                ? b.x + 0.62
+                : b.x + 0.44;
+        const cz =
+          b.kind === BuildingKind.Smithy
+            ? b.y - 0.34
+            : b.level >= 4
+              ? b.y - 0.35
+              : b.y - 0.22;
+        const cy =
+          b.kind === BuildingKind.Smithy
+            ? gy + 2.30
+            : b.level >= 4
+              ? gy + 3.75
+              : b.level === 3
+                ? gy + 3.42
+                : gy + 2.25;
+        const windDriftX = Math.cos(snapshot.windAngle) * (0.28 + snapshot.windSpeed * 0.38);
+        const windDriftZ = Math.sin(snapshot.windAngle) * (0.28 + snapshot.windSpeed * 0.38);
         for (let s = 0; s < 3; s++) {
           const sp = (elapsedSec * 0.36 + b.id * 0.27 + s * 0.33) % 1;
           DUMMY.position.set(
-            cx + Math.sin(sp * 5 + b.id) * 0.22 + sp * 0.35,
+            cx + Math.sin(sp * 5 + b.id) * 0.16 + sp * windDriftX,
             cy + sp * 1.55,
-            cz + Math.cos(sp * 4 + b.id) * 0.14,
+            cz + Math.cos(sp * 4 + b.id) * 0.14 + sp * windDriftZ,
           );
           DUMMY.rotation.set(sp * 2, sp * 3, 0);
           DUMMY.scale.setScalar(0.55 + sp * 1.15);
@@ -873,15 +902,17 @@ export class LivingEntities3D {
       }
     }
 
-    // 9. Flying 3D Arrows
+    // 9. Flying 3D Arrows following real ballistic gravity parabola!
     let arrowCount = 0;
     for (const proj of snapshot.projectiles) {
       if (arrowCount >= 32) break;
       const gy = sampleWalkHeight(seed, proj.x, proj.y);
       const yaw = Math.atan2(proj.vx, proj.vy);
-      DUMMY.position.set(proj.x, gy + 0.95, proj.y);
-      DUMMY.rotation.set(-0.08, yaw, 0);
-      DUMMY.scale.setScalar(1.1);
+      const horizSpeed = Math.max(0.1, Math.hypot(proj.vx, proj.vy));
+      const pitch = -Math.atan2(proj.vz, horizSpeed);
+      DUMMY.position.set(proj.x, gy + Math.max(0.08, proj.z), proj.y);
+      DUMMY.rotation.set(pitch, yaw, 0);
+      DUMMY.scale.setScalar(1.15);
       DUMMY.updateMatrix();
       this.arrowMesh.setMatrixAt(arrowCount++, DUMMY.matrix);
     }

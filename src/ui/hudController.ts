@@ -1,9 +1,10 @@
-import { RESOURCES, ResourceId, SEASON_LABELS } from '../core/constants.ts';
+import { RESOURCES, ResourceId, SEASON_LABELS, WEATHER_LABELS, WeatherKind } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
 
 export interface HudCallbacks {
   onCycleSpeed: () => void;
   onRecenter: () => void;
+  onToggleBuildDock: () => void;
   onToggleKingdomDrawer: () => void;
 }
 
@@ -20,6 +21,7 @@ export class HudController {
   private readonly rightCapsule: HTMLDivElement;
   private readonly popover: HTMLDivElement;
   private readonly recenterBtn: HTMLButtonElement;
+  private readonly buildBtn: HTMLButtonElement;
   private readonly kingdomBtn: HTMLButtonElement;
 
   private readonly popVal: HTMLSpanElement;
@@ -101,6 +103,18 @@ export class HudController {
       </svg>
     `;
 
+    // Bottom-Right Architect Build/Sculpt Toggle (48 x 48 px, tucked beside Reino)
+    this.buildBtn = document.createElement('button');
+    this.buildBtn.type = 'button';
+    this.buildBtn.className = 'hud-corner-btn hud-corner-build';
+    this.buildBtn.setAttribute('aria-label', 'Construir y esculpir terreno');
+    this.buildBtn.title = 'Arquitectura';
+    this.buildBtn.innerHTML = `
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+      </svg>
+    `;
+
     // Bottom-Right Reino Button (48 x 48 px)
     this.kingdomBtn = document.createElement('button');
     this.kingdomBtn.type = 'button';
@@ -113,7 +127,7 @@ export class HudController {
       </svg>
     `;
 
-    root.append(this.topBar, this.popover, this.recenterBtn, this.kingdomBtn);
+    root.append(this.topBar, this.popover, this.recenterBtn, this.buildBtn, this.kingdomBtn);
 
     this.popVal = this.leftCapsule.querySelector('[data-k="pop"]') as HTMLSpanElement;
     this.foodVal = this.leftCapsule.querySelector('[data-k="food"]') as HTMLSpanElement;
@@ -134,10 +148,18 @@ export class HudController {
 
     this.speedBtn.addEventListener('click', () => callbacks.onCycleSpeed());
     this.recenterBtn.addEventListener('click', () => callbacks.onRecenter());
+    this.buildBtn.addEventListener('click', () => {
+      this.closePopover();
+      callbacks.onToggleBuildDock();
+    });
     this.kingdomBtn.addEventListener('click', () => {
       this.closePopover();
       callbacks.onToggleKingdomDrawer();
     });
+  }
+
+  setBuildActive(active: boolean): void {
+    this.buildBtn.classList.toggle('is-active', active);
   }
 
   closePopover(): void {
@@ -161,7 +183,12 @@ export class HudController {
     this.coinVal.textContent = String(coinTotal);
 
     this.clockVal.textContent = `D${snapshot.day} ${formatClock(snapshot.dayTime)}`;
-    this.seasonVal.textContent = SEASON_LABELS[snapshot.season] ?? 'Primavera';
+    const seasonName = SEASON_LABELS[snapshot.season] ?? 'Primavera';
+    const weatherSuffix =
+      snapshot.weather === WeatherKind.Rain || snapshot.weather === WeatherKind.Storm
+        ? ` · ${WEATHER_LABELS[snapshot.weather]}`
+        : '';
+    this.seasonVal.textContent = `${seasonName}${weatherSuffix}`;
 
     const speedLabel = snapshot.speed === 0 ? 'Pausa' : `${snapshot.speed}x`;
     this.speedBtn.textContent = speedLabel;
@@ -185,6 +212,7 @@ export class HudController {
       this.leftCapsule.getBoundingClientRect(),
       this.rightCapsule.getBoundingClientRect(),
       this.recenterBtn.getBoundingClientRect(),
+      this.buildBtn.getBoundingClientRect(),
       this.kingdomBtn.getBoundingClientRect(),
     ];
     let total = 0;

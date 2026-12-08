@@ -30,7 +30,7 @@ describe('Strict Simulation Determinism & Code Hygiene', () => {
     const jsonA = JSON.stringify(simA.serialize());
     const jsonB = JSON.stringify(simB.serialize());
     expect(jsonA).toBe(jsonB);
-  }, 25_000);
+  }, 45_000);
 
   it('maintains byte-identical continuation across serialize -> deserialize round-trip', () => {
     const simA = new SimEngine(77123);

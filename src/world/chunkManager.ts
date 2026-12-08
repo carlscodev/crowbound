@@ -120,6 +120,11 @@ export class ChunkManager {
         const ov = this.depletedOverrides.get(key);
         if (!ov) continue;
         const idx = ly * CHUNK_SIZE + lx;
+        if (ov.charges < 0) {
+          chunk.props[idx] = PropKind.None;
+          chunk.propCharges[idx] = 0;
+          continue;
+        }
         chunk.propCharges[idx] = ov.charges;
         if (ov.charges === 0) {
           const p = chunk.props[idx] ?? PropKind.None;
@@ -176,6 +181,24 @@ export class ChunkManager {
     return s.tile === TileKind.DeepWater || s.tile === TileKind.ShallowWater;
   }
 
+  isDeepWater(wx: number, wy: number, currentTick = 0): boolean {
+    const s = this.sampleTile(wx, wy, currentTick);
+    return s.tile === TileKind.DeepWater;
+  }
+
+  clearPropAt(tx: number, ty: number, currentTick: number): void {
+    const chunk = this.getChunk(tileToChunk(tx), tileToChunk(ty), currentTick);
+    const idx = tileToLocal(ty) * CHUNK_SIZE + tileToLocal(tx);
+    if ((chunk.props[idx] ?? PropKind.None) === PropKind.None) return;
+    chunk.props[idx] = PropKind.None;
+    chunk.propCharges[idx] = 0;
+    chunk.dirtyRender = true;
+    this.depletedOverrides.set(this.overrideKey(tx, ty), {
+      charges: -1,
+      regenTick: Number.MAX_SAFE_INTEGER,
+    });
+  }
+
   harvestProp(wx: number, wy: number, currentTick: number): PropKind {
     const tx = Math.floor(wx);
     const ty = Math.floor(wy);
@@ -208,7 +231,7 @@ export class ChunkManager {
     // Slowly regenerate depleted berry bushes and young saplings on a deterministic schedule
     if (currentTick % 200 !== 0) return;
     for (const [key, entry] of this.depletedOverrides.entries()) {
-      if (currentTick < entry.regenTick) continue;
+      if (entry.charges < 0 || currentTick < entry.regenTick) continue;
       const parts = key.split(',');
       const wx = Number(parts[0]);
       const wy = Number(parts[1]);

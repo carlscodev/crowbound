@@ -5,6 +5,7 @@ import {
   DAYS_PER_SEASON,
   DiplomacyId,
   FEMALE_NAMES,
+  GRAVITY_MPS2,
   INITIAL_PALISADE_RADIUS,
   MALE_NAMES,
   MAX_FX_BURSTS,
@@ -19,9 +20,11 @@ import {
   RoleId,
   SIM_DT,
   SURNAMES,
+  type SculptMode,
   SexAge,
   TICKS_PER_DAY,
   TownPlanId,
+  WeatherKind,
 } from '../core/constants.ts';
 import { hashTypedArrays } from '../core/hash.ts';
 import { SeededRng } from '../core/rng.ts';
@@ -38,6 +41,7 @@ import type {
   RaiderSnapshot,
   SerializedSimState,
   SpeakerSnapshot,
+  TerrainEditCell,
   TheaterSnapshot,
   TribeMemberSnapshot,
   TribeSummary,
@@ -53,6 +57,15 @@ import { adjustTribeDiplomacy, seedInitialTribes, stepRivalTribes } from '../eco
 import { seedInitialWildlife, stepWildlifeEcology } from '../ecology/wildlife.ts';
 import { ChunkManager } from '../world/chunkManager.ts';
 import { SpatialGrid } from '../world/spatialGrid.ts';
+import {
+  demolishPlayerAt,
+  foundVillageAt,
+  movePlayerBuilding,
+  placePlayerBuilding,
+  sculptPlayerTerrain,
+  upgradePlayerBuilding,
+} from './buildingActions.ts';
+import { resolveEntityCollisions } from './collisions.ts';
 import {
   EcsWorld,
   type SerializedBuildings,
@@ -106,6 +119,13 @@ export class SimEngine {
   tick = 0;
   speed = 1;
   settlementName = 'Valdecuervo';
+  settlementX = 0;
+  settlementY = 0;
+  weather: WeatherKind = WeatherKind.Clear;
+  weatherTimer = 1100;
+  weatherIntensity = 0;
+  windAngle = 0.65;
+  lightningFlash = 0;
   mayorPlan: TownPlanId = TownPlanId.Construccion;
   taxRate = 10;
   palisadeRadius = INITIAL_PALISADE_RADIUS;
@@ -144,6 +164,13 @@ export class SimEngine {
     this.taxRate = 10;
     this.palisadeRadius = INITIAL_PALISADE_RADIUS;
     this.wardLevel = 1;
+    this.settlementX = 0;
+    this.settlementY = 0;
+    this.weather = WeatherKind.Clear;
+    this.weatherTimer = 1100;
+    this.weatherIntensity = 0;
+    this.windAngle = 0.65;
+    this.lightningFlash = 0;
     this.religionState = {
       faith: 42,
       dominantReligion: ReligionId.CultoDelAlba,
@@ -167,14 +194,14 @@ export class SimEngine {
 
     // Closed-loop double-entry initial stocks (including mined Hierro!)
     const freshLedger = new ResourceLedger();
-    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Madera, 42);
-    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Piedra, 24);
-    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Hierro, 10);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Madera, 68);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Piedra, 46);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Hierro, 18);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Carne, 14);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Pescado, 14);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Comida, 26);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Pieles, 8);
-    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Monedas, 110);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Monedas, 160);
 
     freshLedger.seedInitial('MARKET_STALL', ResourceId.Madera, 14);
     freshLedger.seedInitial('MARKET_STALL', ResourceId.Piedra, 8);
@@ -248,6 +275,25 @@ export class SimEngine {
       y: -2.2,
       stage: 3,
       ownerId: 4,
+      insidePerimeter: true,
+      variant: 1,
+    });
+    // Medieval plaza street braziers / lanterns
+    this.ecs.spawnBuilding({
+      kind: BuildingKind.TorchPost,
+      x: -1.5,
+      y: 2.2,
+      stage: 3,
+      ownerId: -1,
+      insidePerimeter: true,
+      variant: 0,
+    });
+    this.ecs.spawnBuilding({
+      kind: BuildingKind.TorchPost,
+      x: 2.5,
+      y: 2.2,
+      stage: 3,
+      ownerId: -1,
       insidePerimeter: true,
       variant: 1,
     });
@@ -508,6 +554,9 @@ export class SimEngine {
       syncDiegeticStockpiles(this.ecs, this.ledger);
     }
 
+    this.stepWeather();
+    resolveEntityCollisions(this.ecs, this.chunks, this.tick);
+
     this.currentSpeakerSnapshot = _pickSpeaker(
       this.ecs,
       this.activeSpeakerState,
@@ -523,17 +572,92 @@ export class SimEngine {
     }
   }
 
+  private stepWeather(): void {
+    this.lightningFlash = Math.max(0, this.lightningFlash - 0.14);
+    this.windAngle = (this.windAngle + 0.0005) % (Math.PI * 2);
+
+    const targetIntensity =
+      this.weather === WeatherKind.Storm
+        ? 1.0
+        : this.weather === WeatherKind.Rain
+          ? 0.72
+          : this.weather === WeatherKind.Overcast
+            ? 0.35
+            : this.weather === WeatherKind.Breeze
+              ? 0.18
+              : 0.0;
+    this.weatherIntensity += (targetIntensity - this.weatherIntensity) * 0.055;
+
+    this.weatherTimer--;
+    if (this.weatherTimer <= 0) {
+      const season = this.getSeason();
+      const roll = this.worldRng.next();
+      if (this.weather === WeatherKind.Rain || this.weather === WeatherKind.Storm) {
+        // Rain never persists endlessly; clears back into overcast or sunny skies
+        this.weather = roll < 0.55 ? WeatherKind.Clear : WeatherKind.Breeze;
+        this.weatherTimer = 1400 + this.worldRng.int(0, 1200);
+      } else if (this.weather === WeatherKind.Overcast) {
+        const rainChance = season === 1 ? 0.28 : 0.55;
+        if (roll < rainChance * 0.3) {
+          this.weather = WeatherKind.Storm;
+          this.weatherTimer = 520 + this.worldRng.int(0, 320);
+          this.ecs.addChronicle(this.tick, this.getDay(), 'Se desata una tormenta sobre el valle.', 'caution');
+        } else if (roll < rainChance) {
+          this.weather = WeatherKind.Rain;
+          this.weatherTimer = 700 + this.worldRng.int(0, 480);
+          this.ecs.addChronicle(this.tick, this.getDay(), 'Comienza a caer lluvia fresca sobre las cosechas.', 'neutral');
+        } else {
+          this.weather = WeatherKind.Clear;
+          this.weatherTimer = 1500 + this.worldRng.int(0, 900);
+        }
+      } else {
+        if (roll < 0.52) {
+          this.weather = WeatherKind.Clear;
+          this.weatherTimer = 1300 + this.worldRng.int(0, 1000);
+        } else if (roll < 0.80) {
+          this.weather = WeatherKind.Breeze;
+          this.weatherTimer = 900 + this.worldRng.int(0, 700);
+        } else {
+          this.weather = WeatherKind.Overcast;
+          this.weatherTimer = 600 + this.worldRng.int(0, 500);
+        }
+      }
+    }
+
+    // Raindrops organically create gentle concentric ripples across nearby river surfaces
+    if (
+      (this.weather === WeatherKind.Rain || this.weather === WeatherKind.Storm) &&
+      this.tick % (this.weather === WeatherKind.Storm ? 5 : 9) === 0
+    ) {
+      const rx = this.cameraFocusX + this.worldRng.range(-12, 12);
+      const ry = this.cameraFocusY + this.worldRng.range(-12, 12);
+      if (this.chunks.isWater(rx, ry, this.tick)) {
+        this.ecs.spawnWaterRipple(rx, ry, this.tick, 0.52);
+      }
+    }
+
+    // Occasional lightning flash + thunder rumble during storms
+    if (this.weather === WeatherKind.Storm && this.tick % 110 === 0 && this.worldRng.next() < 0.42) {
+      this.lightningFlash = 1.0;
+      this.pendingAudio.push({ kind: 'thunder', intensity: 0.85 });
+    }
+  }
+
   private stepProjectilesAndFx(): void {
     for (let i = 0; i < MAX_PROJECTILES; i++) {
       if ((this.ecs.projActive[i] ?? 0) === 0) continue;
       const ttl = (this.ecs.projTtl[i] ?? 1) - 1;
       const nx = (this.ecs.projX[i] ?? 0) + (this.ecs.projVx[i] ?? 0) * SIM_DT;
       const ny = (this.ecs.projY[i] ?? 0) + (this.ecs.projVy[i] ?? 0) * SIM_DT;
+      const vz = (this.ecs.projVz[i] ?? 0) - GRAVITY_MPS2 * SIM_DT;
+      const nz = (this.ecs.projZ[i] ?? 1.0) + vz * SIM_DT;
       this.ecs.projX[i] = nx;
       this.ecs.projY[i] = ny;
+      this.ecs.projZ[i] = Math.max(0, nz);
+      this.ecs.projVz[i] = vz;
       this.ecs.projTtl[i] = ttl;
 
-      if (ttl <= 0) {
+      if (ttl <= 0 || nz <= 0.05) {
         this.ecs.projActive[i] = 0;
         if (this.chunks.isWater(nx, ny, this.tick)) {
           this.ecs.spawnWaterRipple(nx, ny, this.tick, 1.0);
@@ -596,6 +720,93 @@ export class SimEngine {
       this.ecs.spawnWaterRipple(worldX, worldY, this.tick, strength);
       this.pendingAudio.push({ kind: 'splash', intensity: 0.45 });
     }
+  }
+
+  foundVillage(worldX: number, worldY: number): { ok: boolean; nextX: number; nextY: number } {
+    const res = foundVillageAt(
+      this.ecs,
+      this.chunks,
+      this.seed,
+      worldX,
+      worldY,
+      this.settlementX,
+      this.settlementY,
+      this.tick,
+      this.getDay(),
+      this.pendingAudio,
+    );
+    if (res.ok) {
+      this.settlementX = res.nextX;
+      this.settlementY = res.nextY;
+      this.chunks.ensureRegion(this.settlementX, this.settlementY, 3, this.tick);
+    }
+    return res;
+  }
+
+  placeBuilding(kind: BuildingKind, worldX: number, worldY: number, level = 1): { ok: boolean; buildingId: number; reason?: string } {
+    return placePlayerBuilding(
+      this.ecs,
+      this.chunks,
+      this.ledger,
+      kind,
+      worldX,
+      worldY,
+      level,
+      this.settlementX,
+      this.settlementY,
+      this.palisadeRadius,
+      this.tick,
+      this.getDay(),
+      this.pendingAudio,
+    );
+  }
+
+  moveBuilding(buildingId: number, worldX: number, worldY: number): { ok: boolean; reason?: string } {
+    return movePlayerBuilding(
+      this.ecs,
+      this.chunks,
+      buildingId,
+      worldX,
+      worldY,
+      this.settlementX,
+      this.settlementY,
+      this.palisadeRadius,
+      this.tick,
+      this.getDay(),
+      this.pendingAudio,
+    );
+  }
+
+  upgradeBuilding(buildingId: number): { ok: boolean; newLevel: number; reason?: string } {
+    return upgradePlayerBuilding(this.ecs, this.ledger, buildingId, this.tick, this.getDay(), this.pendingAudio);
+  }
+
+  demolishAt(worldX: number, worldY: number, buildingId?: number): { ok: boolean; demolishedKind: string } {
+    return demolishPlayerAt(
+      this.ecs,
+      this.chunks,
+      this.ledger,
+      worldX,
+      worldY,
+      buildingId,
+      this.tick,
+      this.getDay(),
+      this.pendingAudio,
+    );
+  }
+
+  sculptTerrain(mode: SculptMode, worldX: number, worldY: number, radius = 3.2): number {
+    return sculptPlayerTerrain(this.ecs, this.seed, mode, worldX, worldY, radius, this.tick, this.pendingAudio);
+  }
+
+  cycleWeather(): WeatherKind {
+    this.weather = ((this.weather + 1) % 5) as WeatherKind;
+    this.weatherTimer = 950;
+    if (this.weather === WeatherKind.Storm) {
+      this.lightningFlash = 1.0;
+      this.pendingAudio.push({ kind: 'thunder', intensity: 0.85 });
+    }
+    return this.weather;
   }
 
   setMayorPlan(plan: TownPlanId): void {
@@ -852,8 +1063,10 @@ export class SimEngine {
       projectiles.push({
         x: this.ecs.projX[i] ?? 0,
         y: this.ecs.projY[i] ?? 0,
+        z: this.ecs.projZ[i] ?? 0.9,
         vx: this.ecs.projVx[i] ?? 0,
         vy: this.ecs.projVy[i] ?? 0,
+        vz: this.ecs.projVz[i] ?? 0,
         kind: this.ecs.projKind[i] ?? 0,
       });
     }
@@ -915,6 +1128,7 @@ export class SimEngine {
         x: this.ecs.bldX[b] ?? 0,
         y: this.ecs.bldY[b] ?? 0,
         stage: this.ecs.bldStage[b] ?? 0,
+        level: Math.max(1, this.ecs.bldLevel[b] ?? 1),
         progress: Math.round(this.ecs.bldProgress[b] ?? 0),
         ownerId: this.ecs.bldOwnerId[b] ?? -1,
         insidePerimeter: (this.ecs.bldInside[b] ?? 0) === 1,
@@ -940,7 +1154,23 @@ export class SimEngine {
     }
 
     const footpaths: FootpathCell[] = Array.from(this.ecs.footpathMap.values());
+    const terrainEdits: TerrainEditCell[] = [];
+    for (const [k, delta] of this.ecs.terrainEditMap.entries()) {
+      const parts = k.split(',');
+      terrainEdits.push({ tx: Number(parts[0] ?? 0), ty: Number(parts[1] ?? 0), delta });
+    }
     const audioEvents = this.pendingAudio.splice(0, this.pendingAudio.length);
+
+    const windSpeed =
+      this.weather === WeatherKind.Storm
+        ? 2.2
+        : this.weather === WeatherKind.Rain
+          ? 1.55
+          : this.weather === WeatherKind.Overcast
+            ? 1.15
+            : this.weather === WeatherKind.Breeze
+              ? 0.95
+              : 0.45;
 
     return {
       seed: this.seed,
@@ -950,6 +1180,13 @@ export class SimEngine {
       season: this.getSeason(),
       speed: this.speed,
       settlementName: this.settlementName,
+      settlementX: this.settlementX,
+      settlementY: this.settlementY,
+      weather: this.weather,
+      weatherIntensity: this.weatherIntensity,
+      windSpeed,
+      windAngle: this.windAngle,
+      lightningFlash: this.lightningFlash,
       mayorPlan: this.mayorPlan,
       taxRate: this.taxRate,
       palisadeRadius: this.palisadeRadius,
@@ -984,6 +1221,7 @@ export class SimEngine {
       buildings,
       theaters,
       footpaths,
+      terrainEdits,
       chronicle: this.ecs.chronicle.slice(-24).reverse(),
       recentLedger: this.ledger.getHistory().slice(-20).reverse(),
       audioEvents,
@@ -1005,6 +1243,13 @@ export class SimEngine {
       faith: this.religionState.faith,
       dominantReligion: this.religionState.dominantReligion,
       nextRaidTick: this.nextRaidTick,
+      settlementX: this.settlementX,
+      settlementY: this.settlementY,
+      weather: this.weather,
+      weatherTimer: this.weatherTimer,
+      weatherIntensity: this.weatherIntensity,
+      windAngle: this.windAngle,
+      terrainEditsJson: JSON.stringify(Array.from(this.ecs.terrainEditMap.entries())),
       worldRngState: this.worldRng.getState(),
       ledgerJson: JSON.stringify(this.ledger.serialize()),
       citizensJson: JSON.stringify(this.ecs.serializeCitizens()),
@@ -1036,6 +1281,13 @@ export class SimEngine {
       dominantReligion: state.dominantReligion ?? ReligionId.CultoDelAlba,
     };
     this.nextRaidTick = typeof state.nextRaidTick === 'number' ? state.nextRaidTick : this.tick + 1650;
+    this.settlementX = typeof state.settlementX === 'number' ? state.settlementX : 0;
+    this.settlementY = typeof state.settlementY === 'number' ? state.settlementY : 0;
+    this.weather = state.weather ?? WeatherKind.Clear;
+    this.weatherTimer = typeof state.weatherTimer === 'number' ? state.weatherTimer : 1100;
+    this.weatherIntensity = typeof state.weatherIntensity === 'number' ? state.weatherIntensity : 0;
+    this.windAngle = typeof state.windAngle === 'number' ? state.windAngle : 0.65;
+    this.lightningFlash = 0;
     this.worldRng = new SeededRng(this.seed);
     this.worldRng.setState(state.worldRngState);
 
@@ -1065,6 +1317,14 @@ export class SimEngine {
     const fps = JSON.parse(state.footpathsJson) as FootpathCell[];
     for (const cell of fps) {
       this.ecs.footpathMap.set(`${cell.tx},${cell.ty}`, cell);
+    }
+
+    this.ecs.terrainEditMap.clear();
+    if (state.terrainEditsJson) {
+      const edits = JSON.parse(state.terrainEditsJson) as Array<[string, number]>;
+      for (const [k, v] of edits) {
+        this.ecs.terrainEditMap.set(k, v);
+      }
     }
 
     this.ecs.chronicle.length = 0;

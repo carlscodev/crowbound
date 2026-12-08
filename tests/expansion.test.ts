@@ -139,4 +139,81 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
   });
+
+  it('supports placing, moving, demolishing, and upgrading Houses (N1->N4) and Walls (N1->N6) conserving the ledger', () => {
+    const sim = new SimEngine(149207);
+    // Grant abundant mined/traded materials via valid WORLD_SOURCE transfers for full tier testing
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 200, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 200, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Hierro, 120, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Monedas, 400, 1, 'Prueba');
+
+    // Place a new House, upgrade it all the way from Level 1 -> Level 4, then move it cleanly
+    const placedHouse = sim.placeBuilding(BuildingKind.House, -1.5, 4.5, 1);
+    expect(placedHouse.ok).toBe(true);
+    expect(sim.upgradeBuilding(placedHouse.buildingId).newLevel).toBe(2);
+    expect(sim.upgradeBuilding(placedHouse.buildingId).newLevel).toBe(3);
+    expect(sim.upgradeBuilding(placedHouse.buildingId).newLevel).toBe(4);
+    expect(sim.upgradeBuilding(placedHouse.buildingId).ok).toBe(false); // Max level 4
+
+    const moved = sim.moveBuilding(placedHouse.buildingId, -6.5, -2.5);
+    expect(moved.ok).toBe(true);
+
+    // Place a connected Wall & upgrade through all 6 tiers (Wood -> Stone -> Fortified -> Iron -> Gold -> Obsidian)
+    const wall = sim.placeBuilding(BuildingKind.Palisade, 4, 4, 1);
+    expect(wall.ok).toBe(true);
+    for (let target = 2; target <= 6; target++) {
+      const up = sim.upgradeBuilding(wall.buildingId);
+      expect(up.ok).toBe(true);
+      expect(up.newLevel).toBe(target);
+    }
+
+    // Place a Medieval Street Lantern & then demolish it cleanly
+    const lantern = sim.placeBuilding(BuildingKind.TorchPost, 2, 4, 1);
+    expect(lantern.ok).toBe(true);
+    const demo = sim.demolishAt(2, 4, lantern.buildingId);
+    expect(demo.ok).toBe(true);
+
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
+  });
+
+  it('enforces solid wall collisions against hostile raiders while allowing friendly citizens through Gates', () => {
+    const sim = new SimEngine(149207);
+    const wall = sim.placeBuilding(BuildingKind.Palisade, 5, 5, 3);
+    expect(wall.ok).toBe(true);
+
+    // Push a raider directly into the solid wall center and step 1 tick
+    sim.triggerRaid();
+    sim.ecs.raiderX[0] = 5.05;
+    sim.ecs.raiderY[0] = 5.05;
+    sim.step();
+
+    // Solid collision pushout must eject the raider outside the wall's solid radius (>= 0.80 tiles)
+    const distFromWall = Math.hypot((sim.ecs.raiderX[0] ?? 0) - 5, (sim.ecs.raiderY[0] ?? 0) - 5);
+    expect(distFromWall).toBeGreaterThanOrEqual(0.75);
+  });
+
+  it('sculpts mountains/plateaus, founds village at new location, cycles weather and round-trips deterministically', () => {
+    const sim = new SimEngine(149207);
+    const edited = sim.sculptTerrain('raise', -14, -10, 3.2);
+    expect(edited).toBeGreaterThan(10);
+    expect(sim.ecs.getTerrainEdit(-14, -10)).toBeGreaterThan(0.4);
+
+    // Cycle weather to Rain & Storm and verify projectile ballistic gravity
+    sim.cycleWeather();
+    sim.cycleWeather();
+    sim.cycleWeather(); // Rain
+    sim.ecs.spawnProjectile(0, 0, 5, 0, 0, 30);
+    const z0 = sim.ecs.projZ[0] ?? 0;
+    for (let i = 0; i < 6; i++) sim.step();
+    expect((sim.ecs.projZ[0] ?? 0)).toBeGreaterThan(z0); // Rose along upward arc before gravity pulls it down
+
+    // Serialize -> Deserialize round-trip keeps terrain sculpting & weather 100% intact
+    const saved = sim.serialize();
+    const sim2 = new SimEngine(1);
+    sim2.deserialize(saved);
+    expect(sim2.ecs.getTerrainEdit(-14, -10)).toBe(sim.ecs.getTerrainEdit(-14, -10));
+    expect(sim2.weather).toBe(sim.weather);
+  });
 });

@@ -1,0 +1,511 @@
+import {
+  BUILDING_LABELS,
+  BuildingKind,
+  FxBurstKind,
+  HOUSE_TIERS,
+  PropKind,
+  ResourceId,
+  type SculptMode,
+  WALL_TIERS,
+} from '../core/constants.ts';
+import type { AudioCue } from '../core/types.ts';
+import type { ResourceLedger } from '../economy/ledger.ts';
+import type { ChunkManager } from '../world/chunkManager.ts';
+import { fbm2D, riverSignedDistance } from '../world/noise.ts';
+import { getBuildingCollisionRadius } from './collisions.ts';
+import type { EcsWorld } from './ecs.ts';
+
+function computeBaseTerrainHeight(seed: number, wx: number, wz: number): number {
+  const distOrigin = Math.hypot(wx, wz);
+  const rDist = riverSignedDistance(seed, wx, wz);
+  const effectiveRiver = distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
+  if (effectiveRiver < 0) {
+    const depthNorm = Math.min(1, -effectiveRiver / 2.25);
+    return -0.08 - depthNorm * depthNorm * 0.82;
+  }
+  const bankBlend = Math.min(1, effectiveRiver / 1.35);
+  const elevNoise = fbm2D(seed ^ 0x1b873593, wx * 0.042, wz * 0.042, 4);
+  const villageFlatten = Math.min(1, Math.max(0, (distOrigin - 7.5) / 6.0));
+  let landY = 0.08;
+  if (elevNoise > 0.63) landY += ((elevNoise - 0.63) / 0.37) * 1.15 * villageFlatten;
+  if (elevNoise > 0.82) landY += ((elevNoise - 0.82) / 0.18) * 0.95 * villageFlatten;
+  return -0.06 + (landY + 0.06) * (0.25 + 0.75 * bankBlend);
+}
+
+interface BuildCost {
+  wood: number;
+  stone: number;
+  iron: number;
+  coin: number;
+}
+
+export function getPlacementCost(kind: BuildingKind, level = 1): BuildCost {
+  if (kind === BuildingKind.Palisade || kind === BuildingKind.Gate) {
+    const tier = WALL_TIERS[Math.max(0, Math.min(WALL_TIERS.length - 1, level - 1))]!;
+    const gateExtra = kind === BuildingKind.Gate ? 2 : 0;
+    return { wood: tier.wood + gateExtra, stone: tier.stone, iron: tier.iron, coin: tier.coin };
+  }
+  if (kind === BuildingKind.House) {
+    const t = HOUSE_TIERS[0]!;
+    return { wood: t.wood, stone: t.stone, iron: t.iron, coin: t.coin };
+  }
+  if (kind === BuildingKind.TorchPost) {
+    return { wood: 2, stone: 1, iron: 0, coin: 0 };
+  }
+  if (kind === BuildingKind.MarketStall) {
+    return { wood: 6, stone: 1, iron: 0, coin: 6 };
+  }
+  if (kind === BuildingKind.Smithy) {
+    return { wood: 6, stone: 6, iron: 2, coin: 12 };
+  }
+  if (kind === BuildingKind.Shrine) {
+    return { wood: 4, stone: 10, iron: 0, coin: 14 };
+  }
+  return { wood: 5, stone: 2, iron: 0, coin: 4 };
+}
+
+function canAffordCost(ledger: ResourceLedger, cost: BuildCost): boolean {
+  const avail = (r: ResourceId): number =>
+    ledger.getBalance('TOWN_TREASURY', r) + ledger.getBalance('MARKET_STALL', r);
+  return (
+    avail(ResourceId.Madera) >= cost.wood &&
+    avail(ResourceId.Piedra) >= cost.stone &&
+    avail(ResourceId.Hierro) >= cost.iron &&
+    avail(ResourceId.Monedas) >= cost.coin
+  );
+}
+
+function spendClosedLoopCost(ledger: ResourceLedger, cost: BuildCost, tick: number, reason: string): boolean {
+  if (!canAffordCost(ledger, cost)) return false;
+
+  const consume = (r: ResourceId, amount: number): void => {
+    if (amount <= 0) return;
+    const fromTreasury = Math.min(amount, ledger.getBalance('TOWN_TREASURY', r));
+    if (fromTreasury > 0) {
+      ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', r, fromTreasury, tick, reason);
+    }
+    const rem = amount - fromTreasury;
+    if (rem > 0) {
+      ledger.transfer('MARKET_STALL', 'WORLD_SINK', r, rem, tick, reason);
+    }
+  };
+
+  consume(ResourceId.Madera, cost.wood);
+  consume(ResourceId.Piedra, cost.stone);
+  consume(ResourceId.Hierro, cost.iron);
+  consume(ResourceId.Monedas, cost.coin);
+  return true;
+}
+
+function snapBuildCoords(kind: BuildingKind, wx: number, wy: number): { x: number; y: number } {
+  if (kind === BuildingKind.Palisade || kind === BuildingKind.Gate) {
+    // Exact 1.0 integer tile grid so fortress walls connect seamlessly with zero gaps!
+    return { x: Math.round(wx), y: Math.round(wy) };
+  }
+  return { x: Math.round(wx * 2) * 0.5, y: Math.round(wy * 2) * 0.5 };
+}
+
+function clearOverlappingProps(chunks: ChunkManager, wx: number, wy: number, radius: number, tick: number): void {
+  const rCeil = Math.ceil(radius);
+  const cx = Math.floor(wx);
+  const cy = Math.floor(wy);
+  for (let dy = -rCeil; dy <= rCeil; dy++) {
+    for (let dx = -rCeil; dx <= rCeil; dx++) {
+      if (dx * dx + dy * dy > radius * radius + 0.5) continue;
+      const sample = chunks.sampleTile(cx + dx + 0.5, cy + dy + 0.5, tick);
+      if (sample.prop !== PropKind.None) {
+        chunks.clearPropAt(cx + dx, cy + dy, tick);
+      }
+    }
+  }
+}
+
+function hasOverlapBuilding(
+  ecs: EcsWorld,
+  kind: BuildingKind,
+  x: number,
+  y: number,
+  ignoreId = -1,
+): number {
+  const myRad = getBuildingCollisionRadius(kind, 1, false);
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if (b === ignoreId || (ecs.bldActive[b] ?? 0) === 0) continue;
+    const okind = (ecs.bldKind[b] ?? 0) as BuildingKind;
+    const ox = ecs.bldX[b] ?? 0;
+    const oy = ecs.bldY[b] ?? 0;
+    const dist = Math.hypot(x - ox, y - oy);
+    if (
+      (kind === BuildingKind.Palisade || kind === BuildingKind.Gate) &&
+      (okind === BuildingKind.Palisade || okind === BuildingKind.Gate)
+    ) {
+      if (dist < 0.65) return b;
+      continue;
+    }
+    const oRad = getBuildingCollisionRadius(okind, ecs.bldLevel[b] ?? 1, false);
+    if (dist < (myRad + oRad) * 0.85) {
+      return b;
+    }
+  }
+  return -1;
+}
+
+export function placePlayerBuilding(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  ledger: ResourceLedger,
+  kind: BuildingKind,
+  worldX: number,
+  worldY: number,
+  level: number,
+  settlementX: number,
+  settlementY: number,
+  palisadeRadius: number,
+  tick: number,
+  day: number,
+  audioEvents: AudioCue[],
+): { ok: boolean; buildingId: number; reason?: string } {
+  const { x, y } = snapBuildCoords(kind, worldX, worldY);
+  if (chunks.isWater(x, y, tick)) {
+    return { ok: false, buildingId: -1, reason: 'No se puede construir sobre el río.' };
+  }
+
+  const overlapId = hasOverlapBuilding(ecs, kind, x, y, -1);
+  if (overlapId >= 0) {
+    // Tapping an existing wall/gate with the Wall tool seamlessly upgrades it!
+    const okind = (ecs.bldKind[overlapId] ?? 0) as BuildingKind;
+    if (
+      (kind === BuildingKind.Palisade || kind === BuildingKind.Gate) &&
+      (okind === BuildingKind.Palisade || okind === BuildingKind.Gate)
+    ) {
+      const up = upgradePlayerBuilding(ecs, ledger, overlapId, tick, day, audioEvents);
+      return { ok: up.ok, buildingId: overlapId, reason: up.reason };
+    }
+    return { ok: false, buildingId: -1, reason: 'Espacio ocupado por otra estructura.' };
+  }
+
+  const cost = getPlacementCost(kind, level);
+  if (!spendClosedLoopCost(ledger, cost, tick, `Construcción: ${BUILDING_LABELS[kind]}`)) {
+    return { ok: false, buildingId: -1, reason: 'Recursos insuficientes en el arca.' };
+  }
+
+  clearOverlappingProps(chunks, x, y, kind === BuildingKind.Palisade ? 0.6 : 1.2, tick);
+  const inside = Math.hypot(x - settlementX, y - settlementY) <= palisadeRadius + 1.5;
+  const variant = Math.abs(Math.round(x * 7 + y * 13 + tick)) % 3;
+  const bId = ecs.spawnBuilding({
+    kind,
+    x,
+    y,
+    stage: 3,
+    level: Math.max(1, level),
+    ownerId: -1,
+    insidePerimeter: inside,
+    variant,
+  });
+
+  if (bId < 0) {
+    return { ok: false, buildingId: -1, reason: 'Límite máximo de edificaciones alcanzado.' };
+  }
+
+  ecs.spawnFxBurst(FxBurstKind.Abundance, x, y, tick, 24);
+  audioEvents.push({ kind: 'hammer', intensity: 0.8 });
+  ecs.addChronicle(tick, day, `Se construye ${BUILDING_LABELS[kind]} en el valle.`, 'positive');
+  return { ok: true, buildingId: bId };
+}
+
+export function movePlayerBuilding(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  buildingId: number,
+  worldX: number,
+  worldY: number,
+  settlementX: number,
+  settlementY: number,
+  palisadeRadius: number,
+  tick: number,
+  day: number,
+  audioEvents: AudioCue[],
+): { ok: boolean; reason?: string } {
+  if (buildingId < 0 || buildingId >= ecs.buildingCount || (ecs.bldActive[buildingId] ?? 0) === 0) {
+    return { ok: false, reason: 'Edificio no encontrado.' };
+  }
+  const kind = (ecs.bldKind[buildingId] ?? 0) as BuildingKind;
+  if (kind === BuildingKind.TribeTent || kind === BuildingKind.TribeFire) {
+    return { ok: false, reason: 'No puedes trasladar campamentos tribales.' };
+  }
+  const { x, y } = snapBuildCoords(kind, worldX, worldY);
+  if (chunks.isWater(x, y, tick)) {
+    return { ok: false, reason: 'No se puede mover sobre el agua.' };
+  }
+  if (hasOverlapBuilding(ecs, kind, x, y, buildingId) >= 0) {
+    return { ok: false, reason: 'Ese lugar ya está ocupado.' };
+  }
+
+  clearOverlappingProps(chunks, x, y, 1.2, tick);
+  ecs.bldX[buildingId] = x;
+  ecs.bldY[buildingId] = y;
+  ecs.bldInside[buildingId] = Math.hypot(x - settlementX, y - settlementY) <= palisadeRadius + 1.5 ? 1 : 0;
+  ecs.spawnFxBurst(FxBurstKind.Abundance, x, y, tick, 20);
+  audioEvents.push({ kind: 'hammer', intensity: 0.7 });
+  ecs.addChronicle(tick, day, `${BUILDING_LABELS[kind]} trasladado a un nuevo emplazamiento.`, 'neutral');
+  return { ok: true };
+}
+
+export function upgradePlayerBuilding(
+  ecs: EcsWorld,
+  ledger: ResourceLedger,
+  buildingId: number,
+  tick: number,
+  day: number,
+  audioEvents: AudioCue[],
+): { ok: boolean; newLevel: number; reason?: string } {
+  if (buildingId < 0 || buildingId >= ecs.buildingCount || (ecs.bldActive[buildingId] ?? 0) === 0) {
+    return { ok: false, newLevel: 1, reason: 'Edificio no válido.' };
+  }
+  const kind = (ecs.bldKind[buildingId] ?? 0) as BuildingKind;
+  const curLevel = Math.max(1, ecs.bldLevel[buildingId] ?? 1);
+
+  if (kind === BuildingKind.House) {
+    if (curLevel >= HOUSE_TIERS.length) {
+      return { ok: false, newLevel: curLevel, reason: 'Esta mansión ya está al máximo nivel.' };
+    }
+    const nextTier = HOUSE_TIERS[curLevel]!;
+    if (!spendClosedLoopCost(ledger, nextTier, tick, `Mejora: ${nextTier.name}`)) {
+      return { ok: false, newLevel: curLevel, reason: 'Faltan materiales o monedas para mejorar.' };
+    }
+    ecs.bldStage[buildingId] = 3;
+    ecs.bldProgress[buildingId] = 100;
+    ecs.bldLevel[buildingId] = curLevel + 1;
+    ecs.spawnFxBurst(FxBurstKind.DawnHeal, ecs.bldX[buildingId] ?? 0, ecs.bldY[buildingId] ?? 0, tick, 30);
+    audioEvents.push({ kind: 'bell', intensity: 0.8 });
+    ecs.addChronicle(tick, day, `Vivienda ampliada a ${nextTier.name} (Nivel ${curLevel + 1}).`, 'positive');
+    return { ok: true, newLevel: curLevel + 1 };
+  }
+
+  if (kind === BuildingKind.Palisade || kind === BuildingKind.Gate) {
+    if (curLevel >= WALL_TIERS.length) {
+      return { ok: false, newLevel: curLevel, reason: 'Muralla ya forjada en Obsidiana Áurea.' };
+    }
+    const nextTier = WALL_TIERS[curLevel]!;
+    if (!spendClosedLoopCost(ledger, nextTier, tick, `Fortificación: ${nextTier.name}`)) {
+      return { ok: false, newLevel: curLevel, reason: 'Faltan materiales para fortificar la muralla.' };
+    }
+    ecs.bldLevel[buildingId] = curLevel + 1;
+    ecs.spawnFxBurst(FxBurstKind.WarRally, ecs.bldX[buildingId] ?? 0, ecs.bldY[buildingId] ?? 0, tick, 26);
+    audioEvents.push({ kind: 'hammer', intensity: 0.85 });
+    ecs.addChronicle(tick, day, `Muralla reforzada a ${nextTier.name} (Nivel ${curLevel + 1}).`, 'positive');
+    return { ok: true, newLevel: curLevel + 1 };
+  }
+
+  return { ok: false, newLevel: curLevel, reason: 'Esta estructura no admite más mejoras.' };
+}
+
+export function demolishPlayerAt(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  ledger: ResourceLedger,
+  worldX: number,
+  worldY: number,
+  explicitBuildingId: number | undefined,
+  tick: number,
+  day: number,
+  audioEvents: AudioCue[],
+): { ok: boolean; demolishedKind: string } {
+  let targetId = explicitBuildingId ?? -1;
+  if (targetId < 0) {
+    let bestDist = 1.6;
+    for (let b = 0; b < ecs.buildingCount; b++) {
+      if ((ecs.bldActive[b] ?? 0) === 0) continue;
+      const d = Math.hypot((ecs.bldX[b] ?? 0) - worldX, (ecs.bldY[b] ?? 0) - worldY);
+      if (d < bestDist) {
+        bestDist = d;
+        targetId = b;
+      }
+    }
+  }
+
+  if (targetId >= 0 && (ecs.bldActive[targetId] ?? 0) === 1) {
+    const kind = (ecs.bldKind[targetId] ?? 0) as BuildingKind;
+    if (kind === BuildingKind.TownHall) {
+      return { ok: false, demolishedKind: '' };
+    }
+    const bx = ecs.bldX[targetId] ?? worldX;
+    const by = ecs.bldY[targetId] ?? worldY;
+    const lvl = ecs.bldLevel[targetId] ?? 1;
+    ecs.bldActive[targetId] = 0;
+
+    // Release any citizen living in this demolished house
+    for (let c = 0; c < ecs.citizenCount; c++) {
+      if ((ecs.citizenHomeId[c] ?? -1) === targetId) {
+        ecs.citizenHomeId[c] = -1;
+      }
+    }
+
+    // Closed-loop salvage refund (50% timber/stone recovered cleanly from WORLD_SOURCE)
+    const cost = getPlacementCost(kind, lvl);
+    if (cost.wood >= 2) {
+      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, Math.floor(cost.wood * 0.5), tick, 'Derribo');
+    }
+    if (cost.stone >= 2) {
+      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, Math.floor(cost.stone * 0.5), tick, 'Derribo');
+    }
+
+    ecs.spawnFxBurst(FxBurstKind.Clash, bx, by, tick, 20);
+    audioEvents.push({ kind: 'demolish', intensity: 0.75 });
+    ecs.addChronicle(tick, day, `${BUILDING_LABELS[kind]} demolido y materiales recuperados.`, 'neutral');
+    return { ok: true, demolishedKind: BUILDING_LABELS[kind] };
+  }
+
+  // Otherwise clear natural prop (tree / rock / bush / stump) at tapped tile!
+  const tx = Math.floor(worldX);
+  const ty = Math.floor(worldY);
+  const sample = chunks.sampleTile(tx + 0.5, ty + 0.5, tick);
+  if (sample.prop !== PropKind.None) {
+    chunks.clearPropAt(tx, ty, tick);
+    if (sample.prop === PropKind.RockOutcrop) {
+      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 2, tick, 'Despeje de roca');
+    } else {
+      ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 2, tick, 'Despeje de terreno');
+    }
+    ecs.spawnFxBurst(FxBurstKind.Clash, tx + 0.5, ty + 0.5, tick, 16);
+    audioEvents.push({ kind: 'demolish', intensity: 0.55 });
+    return { ok: true, demolishedKind: 'Terreno despejado' };
+  }
+
+  return { ok: false, demolishedKind: '' };
+}
+
+export function sculptPlayerTerrain(
+  ecs: EcsWorld,
+  seed: number,
+  mode: SculptMode,
+  worldX: number,
+  worldY: number,
+  radius: number,
+  tick: number,
+  audioEvents: AudioCue[],
+): number {
+  const cx = Math.round(worldX);
+  const cy = Math.round(worldY);
+  const r = Math.max(1.5, Math.min(6.0, radius));
+  const rCeil = Math.ceil(r);
+
+  const centerBase = computeBaseTerrainHeight(seed, cx, cy);
+  const centerTargetH = centerBase + ecs.getTerrainEdit(cx, cy);
+  let edited = 0;
+
+  for (let dy = -rCeil; dy <= rCeil; dy++) {
+    for (let dx = -rCeil; dx <= rCeil; dx++) {
+      const dist = Math.hypot(dx, dy);
+      if (dist > r) continue;
+      const falloff = 0.5 * (1 + Math.cos((dist / r) * Math.PI));
+      const tx = cx + dx;
+      const ty = cy + dy;
+      const curDelta = ecs.getTerrainEdit(tx, ty);
+
+      let nextDelta = curDelta;
+      if (mode === 'raise') {
+        nextDelta = curDelta + 0.65 * falloff;
+      } else if (mode === 'lower') {
+        nextDelta = curDelta - 0.55 * falloff;
+      } else {
+        // Flatten toward brush center elevation cleanly
+        const curH = computeBaseTerrainHeight(seed, tx, ty) + curDelta;
+        const blendedH = curH + (centerTargetH - curH) * Math.min(1, falloff * 1.15);
+        nextDelta = blendedH - computeBaseTerrainHeight(seed, tx, ty);
+      }
+
+      ecs.setTerrainEdit(tx, ty, nextDelta);
+      edited++;
+    }
+  }
+
+  ecs.spawnFxBurst(FxBurstKind.Abundance, worldX, worldY, tick, 16);
+  audioEvents.push({ kind: 'hammer', intensity: 0.45 });
+  return edited;
+}
+
+export function foundVillageAt(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  seed: number,
+  worldX: number,
+  worldY: number,
+  prevX: number,
+  prevY: number,
+  tick: number,
+  day: number,
+  audioEvents: AudioCue[],
+): { ok: boolean; nextX: number; nextY: number } {
+  const nx = Math.round(worldX);
+  const ny = Math.round(worldY);
+  if (chunks.isWater(nx, ny, tick)) {
+    return { ok: false, nextX: prevX, nextY: prevY };
+  }
+
+  const dx = nx - prevX;
+  const dy = ny - prevY;
+  if (Math.hypot(dx, dy) < 2) {
+    return { ok: false, nextX: prevX, nextY: prevY };
+  }
+
+  // Smoothly flatten a fertile 8-tile plateau at the new founding site
+  const targetH = Math.max(0.14, computeBaseTerrainHeight(seed, nx, ny) + ecs.getTerrainEdit(nx, ny));
+  for (let oy = -8; oy <= 8; oy++) {
+    for (let ox = -8; ox <= 8; ox++) {
+      const dist = Math.hypot(ox, oy);
+      if (dist > 8.2) continue;
+      const w = dist < 5.5 ? 1 : 0.5 * (1 + Math.cos(((dist - 5.5) / 2.7) * Math.PI));
+      const tx = nx + ox;
+      const ty = ny + oy;
+      const baseH = computeBaseTerrainHeight(seed, tx, ty);
+      const curH = baseH + ecs.getTerrainEdit(tx, ty);
+      const nextH = curH + (targetH - curH) * w;
+      ecs.setTerrainEdit(tx, ty, nextH - baseH);
+      if (dist < 6.5) {
+        chunks.clearPropAt(tx, ty, tick);
+      }
+    }
+  }
+
+  // Relocate settlement buildings (except mines and rival tribe camps) onto the founded site
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 0) continue;
+    const k = (ecs.bldKind[b] ?? 0) as BuildingKind;
+    if (k === BuildingKind.MineEntrance || k === BuildingKind.TribeTent || k === BuildingKind.TribeFire) continue;
+    const bx = (ecs.bldX[b] ?? 0) + dx;
+    const by = (ecs.bldY[b] ?? 0) + dy;
+    if (!chunks.isWater(bx, by, tick)) {
+      ecs.bldX[b] = k === BuildingKind.Palisade || k === BuildingKind.Gate ? Math.round(bx) : bx;
+      ecs.bldY[b] = k === BuildingKind.Palisade || k === BuildingKind.Gate ? Math.round(by) : by;
+    }
+  }
+
+  // Move citizens, pets, and parked carriages to the newly founded village plaza
+  for (let c = 0; c < ecs.citizenCount; c++) {
+    if ((ecs.citizenActive[c] ?? 0) === 0) continue;
+    ecs.citizenX[c] = (ecs.citizenX[c] ?? 0) + dx;
+    ecs.citizenY[c] = (ecs.citizenY[c] ?? 0) + dy;
+    ecs.citizenTargetX[c] = ecs.citizenX[c] ?? nx;
+    ecs.citizenTargetY[c] = ecs.citizenY[c] ?? ny;
+  }
+  for (let p = 0; p < ecs.petCount; p++) {
+    if ((ecs.petActive[p] ?? 0) === 0) continue;
+    ecs.petX[p] = (ecs.petX[p] ?? 0) + dx;
+    ecs.petY[p] = (ecs.petY[p] ?? 0) + dy;
+    ecs.petTargetX[p] = ecs.petX[p] ?? nx;
+    ecs.petTargetY[p] = ecs.petY[p] ?? ny;
+  }
+  for (let k = 0; k < ecs.carriageCount; k++) {
+    if ((ecs.cartActive[k] ?? 0) === 1 && (ecs.cartState[k] ?? 0) === 0) {
+      ecs.cartX[k] = (ecs.cartX[k] ?? 0) + dx;
+      ecs.cartY[k] = (ecs.cartY[k] ?? 0) + dy;
+      ecs.cartTargetX[k] = ecs.cartX[k] ?? nx;
+      ecs.cartTargetY[k] = ecs.cartY[k] ?? ny;
+    }
+  }
+
+  ecs.spawnFxBurst(FxBurstKind.DawnHeal, nx, ny, tick, 38);
+  audioEvents.push({ kind: 'bell', intensity: 0.95 });
+  ecs.addChronicle(tick, day, `Nueva aldea fundada en la meseta (${nx}, ${ny}).`, 'positive');
+  return { ok: true, nextX: nx, nextY: ny };
+}

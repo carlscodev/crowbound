@@ -1,5 +1,6 @@
 import {
   BUILDING_LABELS,
+  BuildingKind,
   CHOSEN_POWERS,
   ChosenPowerId,
   DIPLOMACY_STANCES,
@@ -7,12 +8,14 @@ import {
   EMOTIONS,
   EmotionId,
   HELD_ITEM_LABELS,
+  HOUSE_TIERS,
   INTENTION_LABELS,
   MAX_CHOSEN,
   PetSpecies,
   RELIGIONS,
   RESOURCES,
   ROLES,
+  WALL_TIERS,
   WEAPONS,
   WildlifeSpecies,
 } from '../core/constants.ts';
@@ -24,6 +27,9 @@ export interface InspectSheetCallbacks {
   onGiftTribe: (tribeId: number) => void;
   onToggleChosen: (citizenId: number) => void;
   onCastChosenPower: (citizenId: number, power: ChosenPowerId) => void;
+  onUpgradeBuilding: (buildingId: number) => void;
+  onStartMoveBuilding: (buildingId: number, label: string) => void;
+  onDemolishBuilding: (buildingId: number) => void;
 }
 
 const NEED_LABELS = ['Hambre', 'Descanso', 'Cobijo', 'Calor', 'Seguridad', 'Vínculo'] as const;
@@ -129,6 +135,12 @@ export class InspectSheet {
         this.callbacks.onGiftTribe(Number(el.dataset.tribe ?? 0));
       } else if (el.dataset.act === 'toggleChosen') {
         this.callbacks.onToggleChosen(Number(el.dataset.cid ?? -1));
+      } else if (el.dataset.act === 'upgradeBld') {
+        this.callbacks.onUpgradeBuilding(Number(el.dataset.bid ?? -1));
+      } else if (el.dataset.act === 'moveBld') {
+        this.callbacks.onStartMoveBuilding(Number(el.dataset.bid ?? -1), el.dataset.blabel ?? 'Edificio');
+      } else if (el.dataset.act === 'demolishBld') {
+        this.callbacks.onDemolishBuilding(Number(el.dataset.bid ?? -1));
       } else if (el.dataset.power !== undefined) {
         const cid = Number(el.dataset.cid ?? -1);
         const power = Number(el.dataset.power) as ChosenPowerId;
@@ -512,7 +524,7 @@ export class InspectSheet {
         this.callbacks.onDismiss();
         return;
       }
-      const sig = `b:${b.id}:${b.stage}:${b.progress}:${b.stockQty}:${b.occupants}:${b.insidePerimeter}`;
+      const sig = `b:${b.id}:${b.stage}:${b.level}:${b.progress}:${b.stockQty}:${b.occupants}:${b.insidePerimeter}`;
       if (sig === this.lastKey) return;
       this.lastKey = sig;
 
@@ -523,10 +535,36 @@ export class InspectSheet {
         : '<span class="tag tag-caution">Frontera libre · Sin tributo</span>';
       const stageText = b.stage >= 3 ? 'Obra terminada' : `En construcción (${b.progress}%)`;
 
+      let tierLabel = BUILDING_LABELS[b.kind];
+      let upgradeBtnHtml = '';
+      if (b.kind === BuildingKind.House) {
+        const cur = HOUSE_TIERS[Math.max(0, Math.min(HOUSE_TIERS.length - 1, b.level - 1))]!;
+        tierLabel = `${cur.name} · N${b.level}`;
+        if (b.level < HOUSE_TIERS.length) {
+          const nxt = HOUSE_TIERS[b.level]!;
+          upgradeBtnHtml = `<button type="button" class="action-btn is-primary" data-act="upgradeBld" data-bid="${b.id}">Mejorar a N${nxt.level} (${nxt.wood}Ma ${nxt.stone}Pi ${nxt.coin}Mo)</button>`;
+        }
+      } else if (b.kind === BuildingKind.Palisade || b.kind === BuildingKind.Gate) {
+        const cur = WALL_TIERS[Math.max(0, Math.min(WALL_TIERS.length - 1, b.level - 1))]!;
+        tierLabel = `${b.kind === BuildingKind.Gate ? 'Puerta' : cur.name} · N${b.level}`;
+        if (b.level < WALL_TIERS.length) {
+          const nxt = WALL_TIERS[b.level]!;
+          const cParts: string[] = [];
+          if (nxt.wood > 0) cParts.push(`${nxt.wood}Ma`);
+          if (nxt.stone > 0) cParts.push(`${nxt.stone}Pi`);
+          if (nxt.iron > 0) cParts.push(`${nxt.iron}Hi`);
+          if (nxt.coin > 0) cParts.push(`${nxt.coin}Mo`);
+          upgradeBtnHtml = `<button type="button" class="action-btn is-primary" data-act="upgradeBld" data-bid="${b.id}">Mejorar a ${escapeHtml(nxt.name)} (${cParts.join(' ')})</button>`;
+        }
+      }
+
+      const canMove = b.kind !== BuildingKind.TribeTent && b.kind !== BuildingKind.TribeFire;
+      const canDemolish = b.kind !== BuildingKind.TownHall && canMove;
+
       this.bodyEl.innerHTML = `
         <div class="sheet-header">
           <div class="sheet-title-wrap">
-            <h2 class="sheet-title">${BUILDING_LABELS[b.kind]}</h2>
+            <h2 class="sheet-title">${escapeHtml(tierLabel)}</h2>
             <div class="sheet-meta">
               ${zoneTag}
               <span class="tag">${stageText}</span>
@@ -538,6 +576,11 @@ export class InspectSheet {
           <span>Titular: ${escapeHtml(ownerName)}</span>
           <span>· Moradores: <strong class="mono-num">${b.occupants}</strong></span>
           ${b.stockQty > 0 ? `<span>· Acopio visible: <strong class="mono-num">${b.stockQty}</strong></span>` : ''}
+        </div>
+        <div class="bld-actions-row">
+          ${upgradeBtnHtml}
+          ${canMove ? `<button type="button" class="action-btn" data-act="moveBld" data-bid="${b.id}" data-blabel="${escapeHtml(tierLabel)}">Mover</button>` : ''}
+          ${canDemolish ? `<button type="button" class="action-btn is-danger" data-act="demolishBld" data-bid="${b.id}">Demoler</button>` : ''}
         </div>
       `;
       this.chatSection.hidden = true;

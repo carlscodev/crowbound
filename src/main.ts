@@ -3,6 +3,12 @@ import './ui/styles.css';
 import { VillageBrain } from './ai/villageBrain.ts';
 import { AmbientAudio } from './art/ambientAudio.ts';
 import {
+  type ArchitectTool,
+  BUILDING_LABELS,
+  BuildingKind,
+  type SculptMode,
+} from './core/constants.ts';
+import {
   type LlmConfig,
   type SelectionTarget,
   type SerializedSimState,
@@ -15,6 +21,7 @@ import { pickEntityAtScreen3D, screenToWorld3D } from './render/projection.ts';
 import { WorldRenderer } from './render/worldRenderer.ts';
 import { SaveManager } from './save/saveManager.ts';
 import { FrameMetrics, type FrameTelemetrySnapshot } from './telemetry/frameMetrics.ts';
+import { BuildBar } from './ui/buildBar.ts';
 import { HudController } from './ui/hudController.ts';
 import { InspectSheet } from './ui/inspectSheet.ts';
 import { KingdomDrawer } from './ui/kingdomDrawer.ts';
@@ -38,6 +45,14 @@ declare global {
       splashWater: (wx: number, wy: number) => void;
       orbitCamera: (deltaYaw: number, deltaPitch?: number) => void;
       zoomCamera: (distance: number) => void;
+      placeBuilding: (kind: BuildingKind, wx: number, wy: number, level?: number) => void;
+      upgradeBuilding: (buildingId: number) => void;
+      moveBuilding: (buildingId: number, wx: number, wy: number) => void;
+      demolishAt: (wx: number, wy: number, buildingId?: number) => void;
+      sculptTerrain: (mode: SculptMode, wx: number, wy: number, radius?: number) => void;
+      foundVillage: (wx: number, wy: number) => void;
+      cycleWeather: () => void;
+      toggleBuildDock: () => void;
     };
   }
 }
@@ -88,6 +103,11 @@ async function boot(): Promise<void> {
   let inspectSheet!: InspectSheet;
   let kingdomDrawer!: KingdomDrawer;
   let hud!: HudController;
+  let buildBar!: BuildBar;
+
+  let activeTool: ArchitectTool = 'explore';
+  let movingBuildingId = -1;
+  let hoverWorld: { wx: number; wz: number } | null = null;
 
   const camera = new DioramaCamera(
     canvas,
@@ -98,6 +118,103 @@ async function boot(): Promise<void> {
         return;
       }
       if (!latestSnapshot) return;
+
+      const wpos = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
+      hoverWorld = { wx: wpos.wx, wz: wpos.wy };
+
+      // Architect Mode Actions (Found / Build / Sculpt / Move / Upgrade / Demolish)
+      if (activeTool !== 'explore') {
+        if (activeTool === 'found') {
+          postWorker({ type: 'foundVillage', worldX: wpos.wx, worldY: wpos.wy });
+          camera.recenterOn(Math.round(wpos.wx), Math.round(wpos.wy));
+          buildBar.setTool('explore');
+          activeTool = 'explore';
+          return;
+        }
+        if (activeTool === 'build_house') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.House, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_wall') {
+          postWorker({
+            type: 'placeBuilding',
+            kind: BuildingKind.Palisade,
+            worldX: wpos.wx,
+            worldY: wpos.wy,
+            level: buildBar.getWallLevel(),
+          });
+          return;
+        }
+        if (activeTool === 'build_gate') {
+          postWorker({
+            type: 'placeBuilding',
+            kind: BuildingKind.Gate,
+            worldX: wpos.wx,
+            worldY: wpos.wy,
+            level: buildBar.getWallLevel(),
+          });
+          return;
+        }
+        if (activeTool === 'build_lantern') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.TorchPost, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_market') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.MarketStall, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_smithy') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Smithy, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_shrine') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Shrine, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'sculpt_flatten') {
+          postWorker({ type: 'sculptTerrain', mode: 'flatten', worldX: wpos.wx, worldY: wpos.wy, radius: 3.4 });
+          return;
+        }
+        if (activeTool === 'sculpt_raise') {
+          postWorker({ type: 'sculptTerrain', mode: 'raise', worldX: wpos.wx, worldY: wpos.wy, radius: 3.4 });
+          return;
+        }
+        if (activeTool === 'sculpt_lower') {
+          postWorker({ type: 'sculptTerrain', mode: 'lower', worldX: wpos.wx, worldY: wpos.wy, radius: 3.0 });
+          return;
+        }
+        if (activeTool === 'demolish') {
+          const picked = pickEntityAtScreen3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight, latestSnapshot);
+          const bId = picked?.kind === 'building' ? picked.id : undefined;
+          postWorker({ type: 'demolishAt', worldX: wpos.wx, worldY: wpos.wy, buildingId: bId });
+          return;
+        }
+        if (activeTool === 'upgrade') {
+          const picked = pickEntityAtScreen3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight, latestSnapshot);
+          if (picked?.kind === 'building') {
+            postWorker({ type: 'upgradeBuilding', buildingId: picked.id });
+          }
+          return;
+        }
+        if (activeTool === 'move') {
+          if (movingBuildingId < 0) {
+            const picked = pickEntityAtScreen3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight, latestSnapshot);
+            if (picked?.kind === 'building') {
+              const b = latestSnapshot.buildings.find((it) => it.id === picked.id);
+              if (b) {
+                movingBuildingId = b.id;
+                buildBar.setMovingTarget(BUILDING_LABELS[b.kind]);
+              }
+            }
+          } else {
+            postWorker({ type: 'moveBuilding', buildingId: movingBuildingId, worldX: wpos.wx, worldY: wpos.wy });
+            movingBuildingId = -1;
+            buildBar.setMovingTarget('');
+          }
+          return;
+        }
+      }
+
       const picked = pickEntityAtScreen3D(
         sx,
         sy,
@@ -107,8 +224,6 @@ async function boot(): Promise<void> {
         latestSnapshot,
       );
       if (!picked) {
-        // Tapping 3D river water directly splashes physical 3D concentric ripples!
-        const wpos = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
         postWorker({ type: 'spawnWaterSplash', worldX: wpos.wx, worldY: wpos.wy, strength: 1.35 });
       }
       selection = picked;
@@ -119,20 +234,68 @@ async function boot(): Promise<void> {
     },
   );
 
+  canvas.addEventListener('pointermove', (ev) => {
+    if (activeTool === 'explore') {
+      hoverWorld = null;
+      return;
+    }
+    const wp = screenToWorld3D(ev.clientX, ev.clientY, camera, renderer.screenWidth, renderer.screenHeight);
+    hoverWorld = { wx: wp.wx, wz: wp.wy };
+  });
+
   hud = new HudController(hudRoot, {
     onCycleSpeed: () => {
       speedIndex = (speedIndex + 1) % SPEED_CYCLE.length;
       postWorker({ type: 'setSpeed', speed: SPEED_CYCLE[speedIndex] ?? 1 });
     },
     onRecenter: () => {
-      camera.recenterOn(0, 0);
+      camera.recenterOn(latestSnapshot?.settlementX ?? 0, latestSnapshot?.settlementY ?? 0);
+    },
+    onToggleBuildDock: () => {
+      if (kingdomDrawer.isOpen()) kingdomDrawer.close();
+      if (inspectSheet.isOpen()) {
+        selection = null;
+        inspectSheet.setTarget(null, null);
+      }
+      const openNow = buildBar.toggle();
+      hud.setBuildActive(openNow);
+      if (!openNow) {
+        activeTool = 'explore';
+        movingBuildingId = -1;
+      }
     },
     onToggleKingdomDrawer: () => {
       if (inspectSheet.isOpen()) {
         selection = null;
         inspectSheet.setTarget(null, null);
       }
+      if (buildBar.isOpen()) {
+        buildBar.close();
+        hud.setBuildActive(false);
+        activeTool = 'explore';
+        movingBuildingId = -1;
+      }
       kingdomDrawer.toggle(latestSnapshot);
+    },
+  });
+
+  buildBar = new BuildBar(hudRoot, {
+    onSelectTool: (tool) => {
+      activeTool = tool;
+      movingBuildingId = -1;
+      if (tool !== 'explore' && inspectSheet.isOpen()) {
+        selection = null;
+        inspectSheet.setTarget(null, null);
+      }
+    },
+    onSelectWallLevel: () => {},
+    onCycleWeather: () => {
+      postWorker({ type: 'cycleWeather' });
+    },
+    onClose: () => {
+      activeTool = 'explore';
+      movingBuildingId = -1;
+      hud.setBuildActive(false);
     },
   });
 
@@ -181,6 +344,24 @@ async function boot(): Promise<void> {
     },
     onCastChosenPower: (citizenId, power) => {
       postWorker({ type: 'castChosenPower', citizenId, power });
+    },
+    onUpgradeBuilding: (buildingId) => {
+      postWorker({ type: 'upgradeBuilding', buildingId });
+    },
+    onStartMoveBuilding: (buildingId, label) => {
+      selection = null;
+      inspectSheet.setTarget(null, null);
+      movingBuildingId = buildingId;
+      activeTool = 'move';
+      buildBar.openWithTool('move');
+      buildBar.setMovingTarget(label);
+      hud.setBuildActive(true);
+    },
+    onDemolishBuilding: (buildingId) => {
+      const b = latestSnapshot?.buildings.find((it) => it.id === buildingId);
+      postWorker({ type: 'demolishAt', worldX: b?.x ?? 0, worldY: b?.y ?? 0, buildingId });
+      selection = null;
+      inspectSheet.setTarget(null, null);
     },
   });
 
@@ -244,9 +425,11 @@ async function boot(): Promise<void> {
     if (msg.type === 'snapshot') {
       latestSnapshot = msg.snapshot;
       hud.update(msg.snapshot);
+      buildBar.updateWeather(msg.snapshot);
       if (selection) inspectSheet.render(msg.snapshot);
       if (kingdomDrawer.isOpen()) kingdomDrawer.update(msg.snapshot);
-      audio.update(msg.snapshot.dayTime, msg.snapshot.audioEvents);
+      const rainInt = Math.max(0, (msg.snapshot.weatherIntensity - 0.42) / 0.58);
+      audio.update(msg.snapshot.dayTime, msg.snapshot.audioEvents, msg.snapshot.windSpeed, rainInt);
       villageBrain.tick(msg.snapshot, (directives) => {
         postWorker({ type: 'applyLlmDirectives', directives });
       });
@@ -294,7 +477,15 @@ async function boot(): Promise<void> {
     lastNow = now;
 
     camera.update(dtSec);
-    renderer.render(latestSnapshot, camera, selection, (now - startNow) / 1000);
+    renderer.render(
+      latestSnapshot,
+      camera,
+      selection,
+      (now - startNow) / 1000,
+      activeTool,
+      hoverWorld,
+      !metrics.getSnapshot().blurDegraded,
+    );
 
     const entityCount = latestSnapshot
       ? latestSnapshot.citizens.length +
@@ -362,6 +553,32 @@ async function boot(): Promise<void> {
     },
     zoomCamera: (distance) => {
       camera.distance = Math.max(camera.minDistance, Math.min(camera.maxDistance, distance));
+    },
+    placeBuilding: (kind, wx, wy, level = 1) => {
+      postWorker({ type: 'placeBuilding', kind, worldX: wx, worldY: wy, level });
+    },
+    upgradeBuilding: (buildingId) => {
+      postWorker({ type: 'upgradeBuilding', buildingId });
+    },
+    moveBuilding: (buildingId, wx, wy) => {
+      postWorker({ type: 'moveBuilding', buildingId, worldX: wx, worldY: wy });
+    },
+    demolishAt: (wx, wy, buildingId) => {
+      postWorker({ type: 'demolishAt', worldX: wx, worldY: wy, buildingId });
+    },
+    sculptTerrain: (mode, wx, wy, radius = 3.4) => {
+      postWorker({ type: 'sculptTerrain', mode, worldX: wx, worldY: wy, radius });
+    },
+    foundVillage: (wx, wy) => {
+      postWorker({ type: 'foundVillage', worldX: wx, worldY: wy });
+      camera.recenterOn(Math.round(wx), Math.round(wy));
+    },
+    cycleWeather: () => {
+      postWorker({ type: 'cycleWeather' });
+    },
+    toggleBuildDock: () => {
+      const openNow = buildBar.toggle();
+      hud.setBuildActive(openNow);
     },
   };
 }

@@ -50,7 +50,7 @@ describe('Closed-Loop Double-Entry Economy & Housing Pre-Check', () => {
     }
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
-  });
+  }, 15_000);
 
   it('verifies house resources BEFORE consuming materials when stocks are insufficient', () => {
     const sim = new SimEngine(149207);

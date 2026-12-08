@@ -16,7 +16,9 @@ export const MAX_TRIBES = 4;
 export const MAX_TRIBE_MEMBERS = 48;
 export const MAX_RAIDERS = 24;
 export const MAX_CARRIAGES = 6;
-export const MAX_BUILDINGS = 128;
+export const MAX_BUILDINGS = 384;
+export const MAX_TERRAIN_EDITS = 2048;
+export const GRAVITY_MPS2 = 9.81;
 export const MEMORY_SLOTS = 32;
 export const MAX_THEATER_EVENTS = 16;
 export const MAX_CHRONICLE_ENTRIES = 64;
@@ -317,6 +319,7 @@ export const enum BuildingKind {
   Shrine = 9,
   MineEntrance = 10,
   Smithy = 11,
+  TorchPost = 12,
 }
 
 export const BUILDING_LABELS: Record<BuildingKind, string> = {
@@ -325,14 +328,82 @@ export const BUILDING_LABELS: Record<BuildingKind, string> = {
   [BuildingKind.LumberYard]: 'Aserradero',
   [BuildingKind.MarketStall]: 'Puesto de Mercado',
   [BuildingKind.House]: 'Vivienda',
-  [BuildingKind.Palisade]: 'Empalizada',
-  [BuildingKind.Gate]: 'Puerta de Guardia',
+  [BuildingKind.Palisade]: 'Muralla',
+  [BuildingKind.Gate]: 'Puerta Fortificada',
   [BuildingKind.TribeTent]: 'Tienda Tribal',
   [BuildingKind.TribeFire]: 'Hoguera Tribal',
   [BuildingKind.Shrine]: 'Santuario del Valle',
   [BuildingKind.MineEntrance]: 'Mina de Frontera',
   [BuildingKind.Smithy]: 'Herrería y Armería',
+  [BuildingKind.TorchPost]: 'Farol Medieval',
 };
+
+export const WALL_TIERS: readonly {
+  level: number;
+  name: string;
+  wood: number;
+  stone: number;
+  iron: number;
+  coin: number;
+  hp: number;
+}[] = [
+  { level: 1, name: 'Empalizada de Madera', wood: 3, stone: 0, iron: 0, coin: 0, hp: 100 },
+  { level: 2, name: 'Muro de Piedra', wood: 1, stone: 4, iron: 0, coin: 2, hp: 180 },
+  { level: 3, name: 'Piedra Fortificada', wood: 1, stone: 7, iron: 1, coin: 6, hp: 280 },
+  { level: 4, name: 'Muralla de Hierro', wood: 0, stone: 5, iron: 5, coin: 12, hp: 420 },
+  { level: 5, name: 'Bastión de Oro Real', wood: 0, stone: 6, iron: 4, coin: 28, hp: 580 },
+  { level: 6, name: 'Muralla de Obsidiana Áurea', wood: 0, stone: 8, iron: 6, coin: 48, hp: 820 },
+];
+
+export const HOUSE_TIERS: readonly {
+  level: number;
+  name: string;
+  wood: number;
+  stone: number;
+  iron: number;
+  coin: number;
+  capacity: number;
+}[] = [
+  { level: 1, name: 'Cabaña de Frontera', wood: 8, stone: 3, iron: 0, coin: 4, capacity: 2 },
+  { level: 2, name: 'Casa Entramada', wood: 7, stone: 5, iron: 0, coin: 10, capacity: 3 },
+  { level: 3, name: 'Casona de Dos Pisos', wood: 8, stone: 8, iron: 2, coin: 18, capacity: 4 },
+  { level: 4, name: 'Mansión Noble con Torre', wood: 10, stone: 12, iron: 4, coin: 36, capacity: 6 },
+];
+
+export const enum WeatherKind {
+  Clear = 0,
+  Breeze = 1,
+  Overcast = 2,
+  Rain = 3,
+  Storm = 4,
+}
+
+export const WEATHER_LABELS: readonly string[] = [
+  'Despejado',
+  'Brisa suave',
+  'Nublado',
+  'Lluvia',
+  'Tormenta',
+];
+
+export type SculptMode = 'flatten' | 'raise' | 'lower';
+
+export type ArchitectTool =
+  | 'explore'
+  | 'found'
+  | 'build_house'
+  | 'build_wall'
+  | 'build_gate'
+  | 'build_lantern'
+  | 'build_market'
+  | 'build_smithy'
+  | 'build_shrine'
+  | 'sculpt_flatten'
+  | 'sculpt_raise'
+  | 'sculpt_lower'
+  | 'move'
+  | 'upgrade'
+  | 'demolish';
 
 export const enum TheaterKind {
   Wedding = 0,

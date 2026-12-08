@@ -1,40 +1,46 @@
 import * as THREE from 'three';
 import type { WorldSnapshot } from '../core/types.ts';
 import { fbm2D, riverSignedDistance } from '../world/noise.ts';
-import { WATER_LEVEL, sampleTerrainHeight } from './geometryKit.ts';
+import {
+  WATER_LEVEL,
+  getTerrainEditsVersion,
+  sampleTerrainHeight,
+} from './geometryKit.ts';
 import type { WaterShader3DHandle } from './waterShader.ts';
 
-const GRID_SPAN = 56; // World tiles covered around camera focus
-const SUBDIV = 2; // 0.5-tile resolution for crisp banks & footpaths
+const GRID_SPAN = 56;
+const SUBDIV = 2;
 const CELLS = GRID_SPAN * SUBDIV;
 const VERTS_SIDE = CELLS + 1;
 
-const C_GRASS_A = new THREE.Color(0x5c8047);
-const C_GRASS_B = new THREE.Color(0x709454);
-const C_MEADOW = new THREE.Color(0x7ca159);
-const C_FOREST = new THREE.Color(0x415e38);
+const C_GRASS_A = new THREE.Color(0x4d7d3a);
+const C_GRASS_B = new THREE.Color(0x649646);
+const C_MEADOW = new THREE.Color(0x74a850);
+const C_FOREST = new THREE.Color(0x3a5d32);
 const C_SAND = new THREE.Color(0xcab68a);
-const C_WET_BED = new THREE.Color(0x6e6c54);
-const C_HIGHLAND = new THREE.Color(0x767f64);
-const C_CLIFF = new THREE.Color(0x6c6860);
+const C_WET_BED = new THREE.Color(0x66644c);
+const C_HIGHLAND = new THREE.Color(0x6f7c58);
+const C_CLIFF = new THREE.Color(0x6b6862);
+const C_MOUNTAIN_ROCK = new THREE.Color(0x5b5b59);
+const C_SNOW_PEAK = new THREE.Color(0xe6edf2);
 const C_PATH = new THREE.Color(0x9a805d);
 const C_AUTUMN = new THREE.Color(0xa68046);
 const C_WINTER = new THREE.Color(0xc8d2d8);
 const TMP_COL = new THREE.Color();
 
 /**
- * Continuous sculpted 3D terrain mesh + carved riverbed + worn dirt footpaths
- * + companion 3D physical river water mesh (only 2 GPU draw calls total!).
+ * Sculpted continuous 3D terrain mesh supporting live player mountains, hills, flattened terraces,
+ * snow-capped alpine peaks, worn dirt footpaths, wet rain sheen & carved 3D river channel.
  */
 export class TerrainSystem3D {
   readonly terrainMesh: THREE.Mesh;
   readonly waterMesh: THREE.Mesh;
 
+  private readonly terrainMat: THREE.MeshStandardMaterial;
   private readonly terrainGeo: THREE.BufferGeometry;
   private readonly positions: Float32Array;
   private readonly colors: Float32Array;
   private readonly uvs: Float32Array;
-
   private readonly waterGeo: THREE.BufferGeometry;
 
   private lastKey = '';
@@ -68,15 +74,15 @@ export class TerrainSystem3D {
     this.terrainGeo.setAttribute('uv', new THREE.BufferAttribute(this.uvs, 2));
     this.terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
 
-    const terrainMat = new THREE.MeshStandardMaterial({
+    this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.02,
+      roughness: 0.90,
+      metalness: 0.03,
       bumpMap: grainTexture,
-      bumpScale: 0.035,
+      bumpScale: 0.04,
     });
 
-    this.terrainMesh = new THREE.Mesh(this.terrainGeo, terrainMat);
+    this.terrainMesh = new THREE.Mesh(this.terrainGeo, this.terrainMat);
     this.terrainMesh.receiveShadow = true;
     this.terrainMesh.castShadow = false;
     this.terrainMesh.frustumCulled = false;
@@ -88,10 +94,15 @@ export class TerrainSystem3D {
   }
 
   update(focusX: number, focusZ: number, snapshot: WorldSnapshot): void {
+    // Dynamic wet sheen on terrain during rain/storms!
+    const rainWetness = Math.max(0, (snapshot.weatherIntensity - 0.35) / 0.65);
+    this.terrainMat.roughness = 0.90 - rainWetness * 0.36;
+
     const snapX = Math.round(focusX / 4) * 4;
     const snapZ = Math.round(focusZ / 4) * 4;
     const fpBucket = Math.floor(snapshot.footpaths.length / 8);
-    const key = `${snapshot.seed}:${snapshot.season}:${snapX},${snapZ}:${fpBucket}`;
+    const editVer = getTerrainEditsVersion();
+    const key = `${snapshot.seed}:${snapshot.season}:${snapX},${snapZ}:${fpBucket}:e${editVer}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
 
@@ -102,14 +113,12 @@ export class TerrainSystem3D {
     const startZ = snapZ - halfSpan;
     const step = 1 / SUBDIV;
 
-    // Fast lookup map for worn dirt footpaths
     const fpMap = new Map<number, number>();
     for (const fp of snapshot.footpaths) {
       const k = ((fp.tx + 1024) << 12) | (fp.ty + 1024);
       fpMap.set(k, Math.min(1, fp.wear / 65));
     }
 
-    // Populate sculpted 3D terrain vertices & biome-blended colors
     for (let gz = 0; gz < VERTS_SIDE; gz++) {
       const wz = startZ + gz * step;
       for (let gx = 0; gx < VERTS_SIDE; gx++) {
@@ -129,37 +138,40 @@ export class TerrainSystem3D {
         const rDist = riverSignedDistance(seed, wx, wz);
         const effectiveRiver = distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
 
-        const elevNoise = fbm2D(seed ^ 0x1b873593, wx * 0.042, wz * 0.042, 3);
         const moisture = fbm2D(seed ^ 0x85ebca6b, wx * 0.055 + 17, wz * 0.055 - 11, 2);
         const forestMask = fbm2D(seed ^ 0xc2b2ae35, wx * 0.072 - 9, wz * 0.072 + 23, 2);
         const patch = fbm2D(seed ^ 0x9e3779b1, wx * 0.16, wz * 0.16, 2);
 
-        if (effectiveRiver < -0.1) {
-          TMP_COL.copy(C_WET_BED).lerp(C_SAND, Math.max(0, 1 + effectiveRiver * 0.8));
-        } else if (effectiveRiver < 1.05) {
-          const tBank = Math.max(0, Math.min(1, (effectiveRiver + 0.1) / 1.15));
-          TMP_COL.copy(C_SAND).lerp(C_GRASS_A, tBank * tBank * 0.65);
-        } else if (elevNoise > 0.80 && distOrigin > 9.5) {
-          TMP_COL.copy(C_CLIFF);
-        } else if (elevNoise > 0.64 && distOrigin > 9.0) {
-          TMP_COL.copy(C_HIGHLAND);
+        if (y < WATER_LEVEL - 0.02) {
+          TMP_COL.copy(C_WET_BED).lerp(C_SAND, Math.max(0, 1 + (y - WATER_LEVEL) * 1.4));
+        } else if (effectiveRiver < 0.95 && y < 0.35) {
+          const tBank = Math.max(0, Math.min(1, effectiveRiver / 0.95));
+          TMP_COL.copy(C_SAND).lerp(C_GRASS_A, tBank * tBank * 0.55);
+        } else if (y > 2.65) {
+          // Snow-capped sculpted alpine peaks!
+          const snowMix = Math.min(1, (y - 2.65) / 0.85);
+          TMP_COL.copy(C_MOUNTAIN_ROCK).lerp(C_SNOW_PEAK, snowMix);
+        } else if (y > 1.35) {
+          const rockMix = Math.min(1, (y - 1.35) / 0.95);
+          TMP_COL.copy(C_HIGHLAND).lerp(C_MOUNTAIN_ROCK, rockMix);
+        } else if (y > 0.72) {
+          const hillMix = Math.min(1, (y - 0.72) / 0.63);
+          TMP_COL.copy(C_GRASS_A).lerp(C_CLIFF, hillMix * 0.48);
         } else if (forestMask > 0.56 && distOrigin > 8.5) {
           TMP_COL.copy(C_FOREST).lerp(C_GRASS_A, 0.25);
-        } else if (moisture > 0.58) {
+        } else if (moisture > 0.56) {
           TMP_COL.copy(C_MEADOW).lerp(C_GRASS_B, patch);
         } else {
           TMP_COL.copy(C_GRASS_A).lerp(C_GRASS_B, patch);
         }
 
-        // Seasonal warmth / autumn amber / winter frost
-        if (season === 2 && effectiveRiver > 0.8) {
-          TMP_COL.lerp(C_AUTUMN, 0.34);
-        } else if (season === 3 && effectiveRiver > 0.6) {
-          TMP_COL.lerp(C_WINTER, 0.46);
+        if (season === 2 && y > 0.05 && y < 2.2) {
+          TMP_COL.lerp(C_AUTUMN, 0.32);
+        } else if (season === 3 && y > 0.05) {
+          TMP_COL.lerp(C_WINTER, 0.45);
         }
 
-        // Blend worn 3D dirt footpaths cleanly
-        if (effectiveRiver > 0.5) {
+        if (y >= 0.04 && y < 1.4) {
           const tx = Math.floor(wx);
           const tz = Math.floor(wz);
           const wear = fpMap.get(((tx + 1024) << 12) | (tz + 1024)) ?? 0;
@@ -180,7 +192,7 @@ export class TerrainSystem3D {
     this.terrainGeo.computeVertexNormals();
     this.terrainGeo.computeBoundingSphere();
 
-    // Build compact companion 3D Water Mesh strictly on cells intersecting river channels
+    // Companion 3D Water Mesh covers river channels AND any player-dug moats below WATER_LEVEL!
     const wPos: number[] = [];
     const wMeta: number[] = [];
     const wIdx: number[] = [];
@@ -195,9 +207,10 @@ export class TerrainSystem3D {
         const cx = x0 + step * 0.5;
         const cz = z0 + step * 0.5;
 
+        const bedC = sampleTerrainHeight(seed, cx, cz);
         const distOrigin = Math.hypot(cx, cz);
         const rCenter = distOrigin < 8.4 ? Math.max(riverSignedDistance(seed, cx, cz), 1.4) : riverSignedDistance(seed, cx, cz);
-        if (rCenter > 0.85) continue;
+        if (rCenter > 0.85 && bedC > WATER_LEVEL + 0.08) continue;
 
         const corners: readonly [number, number][] = [
           [x0, z0],
@@ -206,11 +219,9 @@ export class TerrainSystem3D {
           [x1, z1],
         ];
         for (const [vx, vz] of corners) {
-          const dOrig = Math.hypot(vx, vz);
-          const rd = dOrig < 8.4 ? Math.max(riverSignedDistance(seed, vx, vz), 1.4) : riverSignedDistance(seed, vx, vz);
-          const shoreNorm = Math.max(0, Math.min(1, -rd / 2.25));
           const bedY = sampleTerrainHeight(seed, vx, vz);
           const bedDepth = Math.max(0, Math.min(1, (WATER_LEVEL - bedY) / 0.82));
+          const shoreNorm = Math.min(1, bedDepth * 1.15);
           const gxR = riverSignedDistance(seed, vx + 0.5, vz) - riverSignedDistance(seed, vx - 0.5, vz);
           const gzR = riverSignedDistance(seed, vx, vz + 0.5) - riverSignedDistance(seed, vx, vz - 0.5);
           const flowAngle = Math.atan2(gxR, -gzR);
