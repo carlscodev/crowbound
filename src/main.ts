@@ -11,7 +11,7 @@ import {
   type WorldSnapshot,
 } from './core/types.ts';
 import { DioramaCamera } from './render/camera.ts';
-import { pickEntityAtScreen, screenToWorld } from './render/projection.ts';
+import { pickEntityAtScreen3D, screenToWorld3D } from './render/projection.ts';
 import { WorldRenderer } from './render/worldRenderer.ts';
 import { SaveManager } from './save/saveManager.ts';
 import { FrameMetrics, type FrameTelemetrySnapshot } from './telemetry/frameMetrics.ts';
@@ -36,6 +36,8 @@ declare global {
       triggerRaid: () => void;
       toggleChosen: (citizenId: number) => void;
       splashWater: (wx: number, wy: number) => void;
+      orbitCamera: (deltaYaw: number, deltaPitch?: number) => void;
+      zoomCamera: (distance: number) => void;
     };
   }
 }
@@ -96,27 +98,17 @@ async function boot(): Promise<void> {
         return;
       }
       if (!latestSnapshot) return;
-      const picked = pickEntityAtScreen(
+      const picked = pickEntityAtScreen3D(
         sx,
         sy,
-        camera.x,
-        camera.y,
-        camera.zoom,
-        renderer.app.screen.width,
-        renderer.app.screen.height,
+        camera,
+        renderer.screenWidth,
+        renderer.screenHeight,
         latestSnapshot,
       );
       if (!picked) {
-        // Tapping water directly creates physical expanding ripples on the river!
-        const wpos = screenToWorld(
-          sx,
-          sy,
-          camera.x,
-          camera.y,
-          camera.zoom,
-          renderer.app.screen.width,
-          renderer.app.screen.height,
-        );
+        // Tapping 3D river water directly splashes physical 3D concentric ripples!
+        const wpos = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
         postWorker({ type: 'spawnWaterSplash', worldX: wpos.wx, worldY: wpos.wy, strength: 1.35 });
       }
       selection = picked;
@@ -295,7 +287,8 @@ async function boot(): Promise<void> {
   const startNow = lastNow;
   let qaFrameTick = 0;
 
-  renderer.app.ticker.add(() => {
+  const tickRenderLoop = (): void => {
+    requestAnimationFrame(tickRenderLoop);
     const now = performance.now();
     const dtSec = Math.min(0.1, (now - lastNow) / 1000);
     lastNow = now;
@@ -325,9 +318,10 @@ async function boot(): Promise<void> {
     document.body.classList.toggle('no-blur', tele.blurDegraded);
 
     if (qaEl && ++qaFrameTick % 12 === 0) {
-      qaEl.textContent = `FPS ${tele.fps} | p50 ${tele.p50FrameMs}ms | p95 ${tele.p95FrameMs}ms | DC ${tele.drawCalls} | ENT ${tele.activeEntities} | TICK ${tele.tickMs}ms`;
+      qaEl.textContent = `3D | FPS ${tele.fps} | p50 ${tele.p50FrameMs}ms | p95 ${tele.p95FrameMs}ms | DC ${tele.drawCalls} | ENT ${tele.activeEntities} | TICK ${tele.tickMs}ms`;
     }
-  });
+  };
+  requestAnimationFrame(tickRenderLoop);
 
   window.__CROWNBOUND_QA__ = {
     getTelemetry: () => metrics.getSnapshot(),
@@ -362,6 +356,12 @@ async function boot(): Promise<void> {
     },
     splashWater: (wx, wy) => {
       postWorker({ type: 'spawnWaterSplash', worldX: wx, worldY: wy, strength: 1.4 });
+    },
+    orbitCamera: (deltaYaw, deltaPitch = 0) => {
+      camera.orbitBy(deltaYaw, deltaPitch);
+    },
+    zoomCamera: (distance) => {
+      camera.distance = Math.max(camera.minDistance, Math.min(camera.maxDistance, distance));
     },
   };
 }

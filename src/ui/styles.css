@@ -828,6 +828,41 @@ body {
   min-height: 16px;
 }
 
+/* Crisp Retina World-Projected Single-Speaker 3D Speech Balloon */
+.world-speech-balloon {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: min(240px, 72vw);
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(12, 13, 17, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f6f6f7;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  z-index: 18;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+}
+
+.world-speech-balloon::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  background: rgba(12, 13, 17, 0.90);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  transform: translateX(-50%) rotate(45deg);
+}
+
 /* Hidden QA Telemetry Banner (?qa=1 only) */
 .qa-telemetry {
   position: fixed;

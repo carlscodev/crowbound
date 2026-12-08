@@ -1,59 +1,43 @@
-import { TILE_H, TILE_W } from '../core/constants.ts';
 import type { SelectionTarget, WorldSnapshot } from '../core/types.ts';
+import type { DioramaCamera } from './camera.ts';
+import { WATER_LEVEL, sampleTerrainHeight, sampleWalkHeight } from './geometryKit.ts';
 
-export function worldToLocal(wx: number, wy: number, elevation = 1): { x: number; y: number } {
-  const elevOffset = (elevation - 1) * 10;
-  return {
-    x: wx * TILE_W,
-    y: wy * TILE_H - elevOffset,
-  };
-}
-
-export function localToWorld(lx: number, ly: number): { wx: number; wy: number } {
-  return {
-    wx: lx / TILE_W,
-    wy: ly / TILE_H,
-  };
-}
-
-export function screenToWorld(
+/**
+ * Raycasts a tap onto the 3D water/ground plane.
+ */
+export function screenToWorld3D(
   screenX: number,
   screenY: number,
-  camX: number,
-  camY: number,
-  zoom: number,
+  camera: DioramaCamera,
   viewportW: number,
   viewportH: number,
 ): { wx: number; wy: number } {
-  const lx = (screenX - viewportW * 0.5) / zoom + camX;
-  const ly = (screenY - viewportH * 0.5) / zoom + camY;
-  return localToWorld(lx, ly);
+  return camera.screenToGroundWorld(screenX, screenY, viewportW, viewportH, WATER_LEVEL);
 }
 
-export function pickEntityAtScreen(
+/**
+ * Mobile-generous 3D screen-projected picking across all living citizens, raiders,
+ * horse carriages, tribal envoys, pets, wildlife, and medieval buildings from any orbit angle.
+ */
+export function pickEntityAtScreen3D(
   screenX: number,
   screenY: number,
-  camX: number,
-  camY: number,
-  zoom: number,
+  camera: DioramaCamera,
   viewportW: number,
   viewportH: number,
   snapshot: WorldSnapshot,
 ): SelectionTarget | null {
-  const toScreen = (wx: number, wy: number, yLiftPx: number): { sx: number; sy: number } => {
-    const sx = (wx * TILE_W - camX) * zoom + viewportW * 0.5;
-    const sy = (wy * TILE_H - camY - yLiftPx) * zoom + viewportH * 0.5;
-    return { sx, sy };
-  };
-
-  const hitSlop = Math.max(26, 22 * zoom);
+  const seed = snapshot.seed;
+  const hitSlop = Math.max(28, 24 * camera.zoom);
   let best: SelectionTarget | null = null;
   let bestDist = hitSlop;
 
   // 1. Citizens (highest tap priority)
   for (const c of snapshot.citizens) {
-    const { sx, sy } = toScreen(c.x, c.y, 16);
-    const d = Math.hypot(screenX - sx, screenY - sy);
+    const gy = sampleWalkHeight(seed, c.x, c.y);
+    const p = camera.projectWorldToScreen(c.x, gy + 0.55, c.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
     if (d < bestDist) {
       bestDist = d;
       best = { kind: 'citizen', id: c.id };
@@ -63,17 +47,21 @@ export function pickEntityAtScreen(
 
   // 2. Raiders & Horse Carriages
   for (const r of snapshot.raiders) {
-    const { sx, sy } = toScreen(r.x, r.y, 16);
-    const d = Math.hypot(screenX - sx, screenY - sy);
+    const gy = sampleWalkHeight(seed, r.x, r.y);
+    const p = camera.projectWorldToScreen(r.x, gy + 0.55, r.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
     if (d < bestDist) {
       bestDist = d;
       best = { kind: 'raider', id: r.id };
     }
   }
   for (const cart of snapshot.carriages) {
-    const { sx, sy } = toScreen(cart.x, cart.y, 12);
-    const d = Math.hypot(screenX - sx, screenY - sy);
-    if (d < Math.max(38, 34 * zoom)) {
+    const gy = sampleWalkHeight(seed, cart.x, cart.y);
+    const p = camera.projectWorldToScreen(cart.x, gy + 0.45, cart.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
+    if (d < Math.max(40, 36 * camera.zoom)) {
       return { kind: 'carriage', id: cart.id };
     }
   }
@@ -81,24 +69,30 @@ export function pickEntityAtScreen(
 
   // 3. Rival tribe members, pets & wildlife
   for (const m of snapshot.tribeMembers) {
-    const { sx, sy } = toScreen(m.x, m.y, 16);
-    const d = Math.hypot(screenX - sx, screenY - sy);
+    const gy = sampleWalkHeight(seed, m.x, m.y);
+    const p = camera.projectWorldToScreen(m.x, gy + 0.55, m.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
     if (d < bestDist) {
       bestDist = d;
       best = { kind: 'tribeMember', id: m.id };
     }
   }
-  for (const p of snapshot.pets) {
-    const { sx, sy } = toScreen(p.x, p.y, 8);
-    const d = Math.hypot(screenX - sx, screenY - sy);
+  for (const pet of snapshot.pets) {
+    const gy = sampleWalkHeight(seed, pet.x, pet.y);
+    const p = camera.projectWorldToScreen(pet.x, gy + 0.25, pet.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
     if (d < bestDist) {
       bestDist = d;
-      best = { kind: 'pet', id: p.id };
+      best = { kind: 'pet', id: pet.id };
     }
   }
   for (const w of snapshot.wildlife) {
-    const { sx, sy } = toScreen(w.x, w.y, 10);
-    const d = Math.hypot(screenX - sx, screenY - sy);
+    const gy = sampleWalkHeight(seed, w.x, w.y);
+    const p = camera.projectWorldToScreen(w.x, gy + 0.35, w.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
     if (d < bestDist) {
       bestDist = d;
       best = { kind: 'wildlife', id: w.id };
@@ -107,10 +101,12 @@ export function pickEntityAtScreen(
   if (best) return best;
 
   // 4. Buildings
-  let bestBldDist = Math.max(44, 38 * zoom);
+  let bestBldDist = Math.max(46, 40 * camera.zoom);
   for (const b of snapshot.buildings) {
-    const { sx, sy } = toScreen(b.x, b.y, 20);
-    const d = Math.hypot(screenX - sx, screenY - sy);
+    const gy = sampleTerrainHeight(seed, b.x, b.y);
+    const p = camera.projectWorldToScreen(b.x, gy + 0.75, b.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
     if (d < bestBldDist) {
       bestBldDist = d;
       best = { kind: 'building', id: b.id };

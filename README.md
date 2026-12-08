@@ -1,35 +1,27 @@
-# CrowBound (`Valdecuervo`)
+# CrowBound (`Valdecuervo 3D`)
 
-A mobile-first, ultra-optimized **2.5D Procedural Survival Colony & Living Society Web Game** built with strict TypeScript, PixiJS v8 WebGL2, deterministic 20 Hz Web Worker SoA simulation, custom WebGL2 shaders, procedural offscreen-baked atlases, and procedural Web Audio.
+A mobile-first, ultra-optimized **3D Procedural Survival Colony & Living Society Web Game** built with strict TypeScript, Three.js WebGL2, real-time soft directional shadows, sculpted procedural terrain, physical 3D water contact ripples, deterministic 20 Hz Web Worker SoA simulation, and procedural Web Audio.
 
 ## Core Pillars
 
-- **Living Autonomous Citizens & Organic AI:** 6 physiological/psychological needs, 11 dynamic emotions, symmetric social affinity, 32-slot circular episodic memory per citizen, role switching, no-idle Utility AI, and deterministic Village Theater events.
-- **Religions, Weapons & Chosen Ones (`Elegidos`):** Three emergent faiths (`Culto del Alba`, `Senda del Roble`, `Orden del Hierro`), a village Shrine (`Santuario`), Smithy weapon forging (`Hierro`, `Espada`, `Lanza`, `Arco`, `Báculo Sagrado`), and up to 2 player-appointed **Elegidos** capable of invoking 4 Faith-powered miracles.
-- **Frontier Mines, Torch Expeditions & Horse-Drawn Carriages:** Coordinated group expeditions marching with burning torches alongside animated horse-drawn ore wagons with rotating spoked wheels to mine frontier iron and stone.
-- **Hostile Raiders, Pets, Wildlife & Rival Tribes:** Bandits raiding stockpiles with weapons and torches, barking guard dogs, morale-lifting cats, riverbank-drinking deer, defensive boars, torch-wary wolves, and diplomatic neighboring tribes.
-- **Visible Hand-Held Items & Physical Shaders:** Citizens visibly carry logs, stone, iron ore, fish, meat, food, pelts, torches, tools, and weapons in their hands; 2.5D normal-mapped day/night lighting with volumetric multi-layer fires; and a custom WebGL2 water shader with real-time concentric contact ripples whenever any entity, carriage, deer, projectile, or tap touches water.
+- **True 3D Perspective Diorama Engine (Three.js WebGL2):** Tactile 360° orbit, inertial ground-plane pan, pinch-to-zoom, real-time soft sun/moon shadows, atmospheric horizon fog, dynamic flickering 3D fire & torch point lights, and sculpted continuous 3D terrain with worn dirt footpaths.
+- **Physical 3D Water Shader:** Real 3D vertex wave displacement, Fresnel sky reflection, solar/lunar specular glints, Beer-Lambert depth absorption, dual organic caustics, shoreline foam, and live concentric contact ripples whenever citizens, animals, horse carriages, arrows, or screen taps touch the river.
+- **Handcrafted 3D Architecture & Articulated Living Characters:** Multi-stage 3D medieval houses (ashlar plinths, timber framing, overhanging gable roofs, flower boxes, rising chimney smoke, warm night windows), Shrine with spinning golden relic & twin braziers, Smithy forge, frontier Mines, wind-swaying forests, articulated 3D citizens/raiders visibly carrying tools/weapons/resources/torches in their hands, antlered deer drinking at riverbanks, dogs, cats, boars, wolves, and animated horse-drawn ore carriages with rotating spoked wheels.
+- **Living Society, Religions, Chosen Ones & Raiders:** 6 needs, 11 emotions, symmetric affinity, 32-slot episodic memory, 3 faiths, iron weapon forging, hostile raiders, torch-bearing mine expeditions, and up to 2 player-appointed **Elegidos** with 4 Faith-powered miracles.
 - **Closed-Loop Double-Entry Economy & Strict Determinism:** Zero magic resource spawning, byte-identical 10,000-tick fixed-seed determinism, and atomic `v2` IndexedDB saves with `.backup` rotation and corrupt quarantine.
 - **Hybrid AI Orchestration:** Same-origin `/api/llm/v1/chat/completions` Vercel Function proxy (powered by TokenRouter `deepseek/deepseek-v4.1-flash-1017-free`) with instant deterministic local Spanish fallback.
 
-## Development
+## Development & Verification
 
 ```bash
 npm install
 npm run dev
-```
-
-## Verification & Build
-
-```bash
 npm run typecheck
 npm run test
 npm run build
 ```
 
-## Environment Variables (Server-Side Only)
-
-Configure in `.env.local` (local dev/preview) or Vercel Project Environment Variables:
+## Server-Side Environment Variables
 
 - `LLM_API_KEY`: Upstream LLM provider API key (kept strictly server-side; never bundled into client assets).
 - `LLM_API_BASE`: Upstream OpenAI-compatible base URL (defaults to `https://api.tokenrouter.com/v1`).
