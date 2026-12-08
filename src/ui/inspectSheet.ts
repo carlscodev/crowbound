@@ -15,7 +15,9 @@ import {
   RELIGIONS,
   RESOURCES,
   ROLES,
+  TOWNHALL_TIERS,
   WALL_TIERS,
+  WATCHTOWER_TIERS,
   WEAPONS,
   WildlifeSpecies,
 } from '../core/constants.ts';
@@ -543,6 +545,30 @@ export class InspectSheet {
         if (b.level < HOUSE_TIERS.length) {
           const nxt = HOUSE_TIERS[b.level]!;
           upgradeBtnHtml = `<button type="button" class="action-btn is-primary" data-act="upgradeBld" data-bid="${b.id}">Mejorar a N${nxt.level} (${nxt.wood}Ma ${nxt.stone}Pi ${nxt.coin}Mo)</button>`;
+        }
+      } else if (b.kind === BuildingKind.TownHall) {
+        const cur = TOWNHALL_TIERS[Math.max(0, Math.min(TOWNHALL_TIERS.length - 1, b.level - 1))]!;
+        tierLabel = `${cur.name} · N${b.level}`;
+        if (b.level < TOWNHALL_TIERS.length) {
+          const nxt = TOWNHALL_TIERS[b.level]!;
+          const cParts: string[] = [];
+          if (nxt.wood > 0) cParts.push(`${nxt.wood}Ma`);
+          if (nxt.stone > 0) cParts.push(`${nxt.stone}Pi`);
+          if (nxt.iron > 0) cParts.push(`${nxt.iron}Hi`);
+          if (nxt.coin > 0) cParts.push(`${nxt.coin}Mo`);
+          upgradeBtnHtml = `<button type="button" class="action-btn is-primary" data-act="upgradeBld" data-bid="${b.id}">Mejorar a ${escapeHtml(nxt.name)} (${cParts.join(' ')})</button>`;
+        }
+      } else if (b.kind === BuildingKind.Watchtower) {
+        const cur = WATCHTOWER_TIERS[Math.max(0, Math.min(WATCHTOWER_TIERS.length - 1, b.level - 1))]!;
+        tierLabel = `${cur.name} · N${b.level}`;
+        if (b.level < WATCHTOWER_TIERS.length) {
+          const nxt = WATCHTOWER_TIERS[b.level]!;
+          const cParts: string[] = [];
+          if (nxt.wood > 0) cParts.push(`${nxt.wood}Ma`);
+          if (nxt.stone > 0) cParts.push(`${nxt.stone}Pi`);
+          if (nxt.iron > 0) cParts.push(`${nxt.iron}Hi`);
+          if (nxt.coin > 0) cParts.push(`${nxt.coin}Mo`);
+          upgradeBtnHtml = `<button type="button" class="action-btn is-primary" data-act="upgradeBld" data-bid="${b.id}">Mejorar a ${escapeHtml(nxt.name)} (${cParts.join(' ')})</button>`;
         }
       } else if (b.kind === BuildingKind.Palisade || b.kind === BuildingKind.Gate) {
         const cur = WALL_TIERS[Math.max(0, Math.min(WALL_TIERS.length - 1, b.level - 1))]!;

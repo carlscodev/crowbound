@@ -11,7 +11,7 @@ import { SimEngine } from '../src/simulation/simEngine.ts';
 
 describe('Living Society, Pets, Wildlife, Rival Tribes & Single-Speaker Rules', () => {
   it('bootstraps 16 citizens, 2 dogs, 2 cats, wildlife, and 1 rival tribe camp 2-3 chunks away', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     const snap = sim.buildSnapshot();
 
     expect(snap.population).toBe(16);
@@ -30,7 +30,7 @@ describe('Living Society, Pets, Wildlife, Rival Tribes & Single-Speaker Rules', 
   });
 
   it('maintains symmetric social affinity and 32-slot circular episodic memory buffer', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     sim.ecs.adjustAffinity(2, 5, 17);
     expect(sim.ecs.getAffinity(2, 5)).toBe(sim.ecs.getAffinity(5, 2));
 
@@ -46,7 +46,7 @@ describe('Living Society, Pets, Wildlife, Rival Tribes & Single-Speaker Rules', 
   });
 
   it('expires Village Theater events deterministically by tick count and enforces single-speaker balloon', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     const thId = sim.ecs.startTheater(TheaterKind.Wedding, 0, 0, 1, 2, sim.tick, 25);
     expect(thId).toBeGreaterThanOrEqual(0);
     expect(sim.ecs.theaterActive[thId]).toBe(1);
@@ -73,7 +73,7 @@ describe('Living Society, Pets, Wildlife, Rival Tribes & Single-Speaker Rules', 
   });
 
   it('shifts rival tribe diplomacy via gifts and preserves No-Idle movement across citizens', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     const startPositions = sim.buildSnapshot().citizens.map((c) => [c.x, c.y] as const);
 
     const scoreBefore = sim.ecs.tribeStanceScore[0] ?? 0;

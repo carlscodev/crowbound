@@ -359,6 +359,129 @@ body {
   background: rgba(24, 34, 48, 0.92);
 }
 
+/* Pre-Founding Pioneer Expedition Floating Banner (2 Founding Couples!) */
+.pioneer-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 58px);
+  transform: translate(-50%, 16px);
+  width: min(560px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(12, 13, 17, 0.92);
+  border: 1px solid rgba(235, 193, 92, 0.42);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: auto;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--ease-ui), transform var(--ease-ui), visibility var(--ease-ui);
+  z-index: 28;
+}
+
+.pioneer-banner.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.pioneer-banner-copy {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pioneer-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  color: #f7d572;
+  letter-spacing: 0.01em;
+}
+
+.pioneer-sub {
+  font-size: 11px;
+  color: #cfd4dc;
+  line-height: 1.35;
+}
+
+.pioneer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pioneer-btn-main {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid #f7d572;
+  background: linear-gradient(180deg, #e8be4e 0%, #c6962c 100%);
+  color: #101114;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pioneer-btn-sec {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pioneer-btn-sec.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #09090b;
+}
+
+.build-cat-row {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+}
+
+.build-cat-row::-webkit-scrollbar {
+  display: none;
+}
+
+.build-cat-tab {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.build-cat-tab.is-active {
+  border-color: rgba(242, 200, 92, 0.65);
+  background: rgba(242, 200, 92, 0.16);
+  color: #f7d572;
+}
+
 /* Transient Floating Architect Build & Terrain Sculpt Dock */
 .build-dock {
   position: fixed;
@@ -422,6 +545,10 @@ body {
 .build-mini-btn.is-active {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.wall-tier-row[hidden] {
+  display: none;
 }
 
 .wall-tier-row,

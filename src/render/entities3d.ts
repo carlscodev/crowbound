@@ -10,14 +10,19 @@ import {
 } from '../core/constants.ts';
 import type { SelectionTarget, WorldSnapshot } from '../core/types.ts';
 import {
-  type ColoredPart,
   mergeColoredGeometries,
   sampleTerrainHeight,
   sampleWalkHeight,
 } from './geometryKit.ts';
+import {
+  computeHybridFootTarget,
+  createIkScratch,
+  solveTwoBoneIkSagittal,
+} from './hybridIk.ts';
 
 const DUMMY = new THREE.Object3D();
 const COL = new THREE.Color();
+const IK_TMP = createIkScratch();
 
 function createRadialGlowTexture(): THREE.CanvasTexture {
   const size = 64;
@@ -61,170 +66,218 @@ const ROLE_HAT_COLORS: Record<RoleId, number> = {
   [RoleId.Aprendiz]: 0x70563c,
 };
 
+// ---------------- PREMIUM MICRO-VOXEL CHARACTER PARTS ----------------
+
+function buildVoxelTorsoGeo(): THREE.BufferGeometry {
+  // Stepped medieval voxel tunic + leather belt + golden buckle (white tintable base!)
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.32, 0.34, 0.22), color: 0xffffff, position: [0, 0.02, 0] },
+    { geometry: new THREE.BoxGeometry(0.34, 0.07, 0.24), color: 0x4a3420, position: [0, -0.10, 0] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.06, 0.25), color: 0xe8be54, position: [0, -0.10, 0.01] },
+    { geometry: new THREE.BoxGeometry(0.36, 0.08, 0.23), color: 0xebe6dd, position: [0, 0.16, 0] },
+  ]);
+}
+
+function buildVoxelHeadGeo(): THREE.BufferGeometry {
+  // Expressive Stonehearth/Hytale micro-voxel head with pixel eyes, brows & tiny voxel nose!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.28, 0.28, 0.28), color: 0xffffff, position: [0, 0, 0] },
+    // Crisp dark pixel eyes on +Z face
+    { geometry: new THREE.BoxGeometry(0.045, 0.055, 0.02), color: 0x1c1e24, position: [-0.065, 0.01, 0.145] },
+    { geometry: new THREE.BoxGeometry(0.045, 0.055, 0.02), color: 0x1c1e24, position: [0.065, 0.01, 0.145] },
+    // Tiny specular eye highlights
+    { geometry: new THREE.BoxGeometry(0.018, 0.018, 0.024), color: 0xffffff, position: [-0.055, 0.026, 0.146] },
+    { geometry: new THREE.BoxGeometry(0.018, 0.018, 0.024), color: 0xffffff, position: [0.075, 0.026, 0.146] },
+    // Tiny voxel nose
+    { geometry: new THREE.BoxGeometry(0.04, 0.04, 0.03), color: 0xe2b494, position: [0, -0.025, 0.15] },
+  ]);
+}
+
+function buildVoxelHatGeo(): THREE.BufferGeometry {
+  // Stepped micro-voxel cap / hair / helmet / royal Elegido crown
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.32, 0.11, 0.32), color: 0xffffff, position: [0, 0.02, 0] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.08, 0.24), color: 0xefefef, position: [0, 0.11, -0.01] },
+    { geometry: new THREE.BoxGeometry(0.32, 0.09, 0.08), color: 0xdedede, position: [0, -0.05, -0.13] },
+  ]);
+}
+
+// ---------------- PURE VOXEL ANIMALS, CARRIAGE & FLAPPING CROWS ----------------
+
 function buildDogGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
-    { geometry: new THREE.BoxGeometry(0.24, 0.22, 0.48), color: 0xa66b3a, position: [0, 0.24, 0] },
-    { geometry: new THREE.BoxGeometry(0.18, 0.18, 0.22), color: 0xb57845, position: [0, 0.34, 0.26] },
-    { geometry: new THREE.BoxGeometry(0.10, 0.09, 0.12), color: 0x3d2a1d, position: [0, 0.30, 0.38] },
-    // Pointed ears + red collar + tail
-    { geometry: new THREE.ConeGeometry(0.05, 0.12, 4), color: 0x784a26, position: [-0.07, 0.45, 0.24] },
-    { geometry: new THREE.ConeGeometry(0.05, 0.12, 4), color: 0x784a26, position: [0.07, 0.45, 0.24] },
-    { geometry: new THREE.BoxGeometry(0.21, 0.05, 0.08), color: 0xc23e38, position: [0, 0.29, 0.17] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.06, 0.22), color: 0x8f592d, position: [0, 0.34, -0.28], rotation: [0.65, 0, 0] },
-    // 4 legs
-    { geometry: new THREE.BoxGeometry(0.06, 0.18, 0.06), color: 0x8c562c, position: [-0.08, 0.09, 0.15] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.18, 0.06), color: 0x8c562c, position: [0.08, 0.09, 0.15] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.18, 0.06), color: 0x8c562c, position: [-0.08, 0.09, -0.15] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.18, 0.06), color: 0x8c562c, position: [0.08, 0.09, -0.15] },
-  ];
-  return mergeColoredGeometries(parts);
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.24, 0.22, 0.46), color: 0xa66b3a, position: [0, 0.24, 0] },
+    { geometry: new THREE.BoxGeometry(0.20, 0.20, 0.22), color: 0xb87b46, position: [0, 0.35, 0.26] },
+    { geometry: new THREE.BoxGeometry(0.12, 0.10, 0.12), color: 0x3b281c, position: [0, 0.30, 0.39] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.04, 0.02), color: 0x1a1c20, position: [-0.055, 0.38, 0.375] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.04, 0.02), color: 0x1a1c20, position: [0.055, 0.38, 0.375] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.10, 0.06), color: 0x764825, position: [-0.08, 0.46, 0.24] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.10, 0.06), color: 0x764825, position: [0.08, 0.46, 0.24] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.06, 0.08), color: 0xc93f39, position: [0, 0.29, 0.16] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.18, 0.07), color: 0x8f592d, position: [0, 0.38, -0.26] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.18, 0.07), color: 0x8c562c, position: [-0.08, 0.09, 0.15] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.18, 0.07), color: 0x8c562c, position: [0.08, 0.09, 0.15] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.18, 0.07), color: 0x8c562c, position: [-0.08, 0.09, -0.15] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.18, 0.07), color: 0x8c562c, position: [0.08, 0.09, -0.15] },
+  ]);
 }
 
 function buildCatGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
+  return mergeColoredGeometries([
     { geometry: new THREE.BoxGeometry(0.18, 0.16, 0.34), color: 0xd98a3f, position: [0, 0.18, 0] },
-    { geometry: new THREE.BoxGeometry(0.15, 0.14, 0.16), color: 0xe69c52, position: [0, 0.26, 0.19] },
-    { geometry: new THREE.ConeGeometry(0.04, 0.09, 4), color: 0xc2722c, position: [-0.05, 0.36, 0.18] },
-    { geometry: new THREE.ConeGeometry(0.04, 0.09, 4), color: 0xc2722c, position: [0.05, 0.36, 0.18] },
-    { geometry: new THREE.CylinderGeometry(0.025, 0.03, 0.26, 5), color: 0xc2722c, position: [0, 0.30, -0.18], rotation: [-0.35, 0, 0] },
+    { geometry: new THREE.BoxGeometry(0.16, 0.16, 0.16), color: 0xe69c52, position: [0, 0.27, 0.19] },
+    { geometry: new THREE.BoxGeometry(0.03, 0.03, 0.02), color: 0x1a1c20, position: [-0.04, 0.29, 0.275] },
+    { geometry: new THREE.BoxGeometry(0.03, 0.03, 0.02), color: 0x1a1c20, position: [0.04, 0.29, 0.275] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.07, 0.05), color: 0xc2722c, position: [-0.055, 0.37, 0.18] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.07, 0.05), color: 0xc2722c, position: [0.055, 0.37, 0.18] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.24, 0.05), color: 0xc2722c, position: [0, 0.32, -0.18] },
     { geometry: new THREE.BoxGeometry(0.05, 0.12, 0.05), color: 0xbe7430, position: [-0.06, 0.06, 0.10] },
     { geometry: new THREE.BoxGeometry(0.05, 0.12, 0.05), color: 0xbe7430, position: [0.06, 0.06, 0.10] },
     { geometry: new THREE.BoxGeometry(0.05, 0.12, 0.05), color: 0xbe7430, position: [-0.06, 0.06, -0.10] },
     { geometry: new THREE.BoxGeometry(0.05, 0.12, 0.05), color: 0xbe7430, position: [0.06, 0.06, -0.10] },
-  ];
-  return mergeColoredGeometries(parts);
+  ]);
 }
 
 function buildDeerGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
-    { geometry: new THREE.BoxGeometry(0.30, 0.30, 0.68), color: 0x9e6f45, position: [0, 0.44, 0] },
-    { geometry: new THREE.BoxGeometry(0.16, 0.36, 0.18), color: 0x9e6f45, position: [0, 0.66, 0.28], rotation: [0.22, 0, 0] },
-    { geometry: new THREE.BoxGeometry(0.18, 0.17, 0.28), color: 0xab7c50, position: [0, 0.84, 0.38] },
-    // Sculpted 3D branching antlers
-    { geometry: new THREE.CylinderGeometry(0.018, 0.024, 0.34, 5), color: 0xd9cbb2, position: [-0.09, 1.04, 0.34], rotation: [0.1, 0, 0.38] },
-    { geometry: new THREE.CylinderGeometry(0.018, 0.024, 0.34, 5), color: 0xd9cbb2, position: [0.09, 1.04, 0.34], rotation: [0.1, 0, -0.38] },
-    { geometry: new THREE.CylinderGeometry(0.014, 0.016, 0.16, 4), color: 0xe3d6be, position: [-0.17, 1.12, 0.38], rotation: [0.4, 0, -0.3] },
-    { geometry: new THREE.CylinderGeometry(0.014, 0.016, 0.16, 4), color: 0xe3d6be, position: [0.17, 1.12, 0.38], rotation: [0.4, 0, 0.3] },
-    // White deer tail + 4 slender legs
-    { geometry: new THREE.BoxGeometry(0.09, 0.10, 0.10), color: 0xf2ece0, position: [0, 0.52, -0.36] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.36, 0.06), color: 0x7c5332, position: [-0.10, 0.18, 0.24] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.36, 0.06), color: 0x7c5332, position: [0.10, 0.18, 0.24] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.36, 0.06), color: 0x7c5332, position: [-0.10, 0.18, -0.24] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.36, 0.06), color: 0x7c5332, position: [0.10, 0.18, -0.24] },
-  ];
-  return mergeColoredGeometries(parts);
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.30, 0.30, 0.68), color: 0x9e6f45, position: [0, 0.46, 0] },
+    { geometry: new THREE.BoxGeometry(0.16, 0.36, 0.18), color: 0x9e6f45, position: [0, 0.70, 0.26] },
+    { geometry: new THREE.BoxGeometry(0.18, 0.18, 0.28), color: 0xab7c50, position: [0, 0.88, 0.36] },
+    // Crisp stepped voxel branching antlers!
+    { geometry: new THREE.BoxGeometry(0.04, 0.28, 0.04), color: 0xdfd2ba, position: [-0.08, 1.08, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.28, 0.04), color: 0xdfd2ba, position: [0.08, 1.08, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.14, 0.04, 0.04), color: 0xe6dac4, position: [-0.14, 1.14, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.14, 0.04, 0.04), color: 0xe6dac4, position: [0.14, 1.14, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.12, 0.04), color: 0xe6dac4, position: [-0.19, 1.22, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.12, 0.04), color: 0xe6dac4, position: [0.19, 1.22, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.10, 0.10), color: 0xf4eee2, position: [0, 0.54, -0.36] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.38, 0.07), color: 0x7c5332, position: [-0.10, 0.19, 0.24] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.38, 0.07), color: 0x7c5332, position: [0.10, 0.19, 0.24] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.38, 0.07), color: 0x7c5332, position: [-0.10, 0.19, -0.24] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.38, 0.07), color: 0x7c5332, position: [0.10, 0.19, -0.24] },
+  ]);
 }
 
 function buildBoarGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
-    { geometry: new THREE.BoxGeometry(0.36, 0.30, 0.54), color: 0x574336, position: [0, 0.26, 0] },
-    { geometry: new THREE.BoxGeometry(0.28, 0.22, 0.24), color: 0x4b392e, position: [0, 0.26, 0.32] },
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.36, 0.30, 0.54), color: 0x574336, position: [0, 0.27, 0] },
+    { geometry: new THREE.BoxGeometry(0.28, 0.24, 0.24), color: 0x4b392e, position: [0, 0.27, 0.32] },
     { geometry: new THREE.BoxGeometry(0.16, 0.10, 0.10), color: 0x7d6152, position: [0, 0.22, 0.45] },
-    // Curved ivory tusks
-    { geometry: new THREE.ConeGeometry(0.025, 0.13, 4), color: 0xf0e8d5, position: [-0.11, 0.23, 0.44], rotation: [0.45, 0, 0.35] },
-    { geometry: new THREE.ConeGeometry(0.025, 0.13, 4), color: 0xf0e8d5, position: [0.11, 0.23, 0.44], rotation: [0.45, 0, -0.35] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.11, 0.04), color: 0xf2ead7, position: [-0.11, 0.24, 0.46] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.11, 0.04), color: 0xf2ead7, position: [0.11, 0.24, 0.46] },
     { geometry: new THREE.BoxGeometry(0.08, 0.14, 0.08), color: 0x3b2c23, position: [-0.12, 0.07, 0.16] },
     { geometry: new THREE.BoxGeometry(0.08, 0.14, 0.08), color: 0x3b2c23, position: [0.12, 0.07, 0.16] },
     { geometry: new THREE.BoxGeometry(0.08, 0.14, 0.08), color: 0x3b2c23, position: [-0.12, 0.07, -0.16] },
     { geometry: new THREE.BoxGeometry(0.08, 0.14, 0.08), color: 0x3b2c23, position: [0.12, 0.07, -0.16] },
-  ];
-  return mergeColoredGeometries(parts);
+  ]);
 }
 
 function buildWolfGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
+  return mergeColoredGeometries([
     { geometry: new THREE.BoxGeometry(0.26, 0.26, 0.62), color: 0x5c636b, position: [0, 0.30, 0] },
-    { geometry: new THREE.BoxGeometry(0.20, 0.20, 0.26), color: 0x6c737c, position: [0, 0.40, 0.34] },
-    { geometry: new THREE.BoxGeometry(0.11, 0.10, 0.16), color: 0x454b52, position: [0, 0.36, 0.49] },
-    { geometry: new THREE.ConeGeometry(0.05, 0.13, 4), color: 0x454b52, position: [-0.07, 0.54, 0.32] },
-    { geometry: new THREE.ConeGeometry(0.05, 0.13, 4), color: 0x454b52, position: [0.07, 0.54, 0.32] },
-    { geometry: new THREE.BoxGeometry(0.08, 0.08, 0.30), color: 0x4e545c, position: [0, 0.34, -0.38], rotation: [-0.28, 0, 0] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.24, 0.06), color: 0x474d54, position: [-0.09, 0.12, 0.22] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.24, 0.06), color: 0x474d54, position: [0.09, 0.12, 0.22] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.24, 0.06), color: 0x474d54, position: [-0.09, 0.12, -0.22] },
-    { geometry: new THREE.BoxGeometry(0.06, 0.24, 0.06), color: 0x474d54, position: [0.09, 0.12, -0.22] },
-  ];
-  return mergeColoredGeometries(parts);
+    { geometry: new THREE.BoxGeometry(0.22, 0.22, 0.26), color: 0x6c737c, position: [0, 0.40, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.12, 0.10, 0.16), color: 0x454b52, position: [0, 0.36, 0.49] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.04, 0.02), color: 0xffc84a, position: [-0.06, 0.42, 0.475] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.04, 0.02), color: 0xffc84a, position: [0.06, 0.42, 0.475] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.10, 0.06), color: 0x454b52, position: [-0.07, 0.54, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.10, 0.06), color: 0x454b52, position: [0.07, 0.54, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.08, 0.30), color: 0x4e545c, position: [0, 0.34, -0.38] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.24, 0.07), color: 0x474d54, position: [-0.09, 0.12, 0.22] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.24, 0.07), color: 0x474d54, position: [0.09, 0.12, 0.22] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.24, 0.07), color: 0x474d54, position: [-0.09, 0.12, -0.22] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.24, 0.07), color: 0x474d54, position: [0.09, 0.12, -0.22] },
+  ]);
 }
 
 function buildHorseGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
-    // Strong chestnut draft horse torso
-    { geometry: new THREE.BoxGeometry(0.44, 0.42, 0.96), color: 0x7a4826, position: [0, 0.62, 0] },
-    // Arched muscular neck + head + dark mane & tail
-    { geometry: new THREE.BoxGeometry(0.24, 0.44, 0.26), color: 0x734222, position: [0, 0.88, 0.44], rotation: [0.35, 0, 0] },
-    { geometry: new THREE.BoxGeometry(0.22, 0.22, 0.40), color: 0x693b1d, position: [0, 1.02, 0.64], rotation: [0.22, 0, 0] },
-    { geometry: new THREE.BoxGeometry(0.08, 0.42, 0.14), color: 0x2b1a10, position: [0, 0.94, 0.34], rotation: [0.35, 0, 0] },
-    { geometry: new THREE.BoxGeometry(0.10, 0.42, 0.12), color: 0x2b1a10, position: [0, 0.56, -0.52], rotation: [0.25, 0, 0] },
-    // Leather harness collar
-    { geometry: new THREE.BoxGeometry(0.32, 0.34, 0.10), color: 0x3b2618, position: [0, 0.70, 0.32] },
-    // 4 sturdy draft legs
-    { geometry: new THREE.BoxGeometry(0.10, 0.48, 0.10), color: 0x5c341a, position: [-0.14, 0.24, 0.34] },
-    { geometry: new THREE.BoxGeometry(0.10, 0.48, 0.10), color: 0x5c341a, position: [0.14, 0.24, 0.34] },
-    { geometry: new THREE.BoxGeometry(0.10, 0.48, 0.10), color: 0x5c341a, position: [-0.14, 0.24, -0.34] },
-    { geometry: new THREE.BoxGeometry(0.10, 0.48, 0.10), color: 0x5c341a, position: [0.14, 0.24, -0.34] },
-  ];
-  return mergeColoredGeometries(parts);
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.46, 0.42, 0.96), color: 0x7c4a28, position: [0, 0.62, 0] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.46, 0.26), color: 0x734222, position: [0, 0.92, 0.42] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.22, 0.40), color: 0x693b1d, position: [0, 1.08, 0.62] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.44, 0.12), color: 0x2b1a10, position: [0, 0.98, 0.30] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.42, 0.12), color: 0x2b1a10, position: [0, 0.56, -0.52] },
+    { geometry: new THREE.BoxGeometry(0.32, 0.34, 0.10), color: 0x3b2618, position: [0, 0.72, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.48, 0.11), color: 0x5c341a, position: [-0.14, 0.24, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.48, 0.11), color: 0x5c341a, position: [0.14, 0.24, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.48, 0.11), color: 0x5c341a, position: [-0.14, 0.24, -0.34] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.48, 0.11), color: 0x5c341a, position: [0.14, 0.24, -0.34] },
+  ]);
 }
 
 function buildWagonBodyGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
-    // Heavy oak wagon bed
-    { geometry: new THREE.BoxGeometry(0.92, 0.12, 1.28), color: 0x7c5734, position: [0, 0.38, 0] },
-    // Slatted wooden side & end walls
-    { geometry: new THREE.BoxGeometry(0.08, 0.42, 1.28), color: 0x6a492b, position: [-0.44, 0.62, 0] },
-    { geometry: new THREE.BoxGeometry(0.08, 0.42, 1.28), color: 0x6a492b, position: [0.44, 0.62, 0] },
-    { geometry: new THREE.BoxGeometry(0.92, 0.42, 0.08), color: 0x5e4025, position: [0, 0.62, -0.62] },
-    { geometry: new THREE.BoxGeometry(0.92, 0.46, 0.09), color: 0x5e4025, position: [0, 0.64, 0.62] },
-    // Twin wooden hitch shafts connecting to draft horse
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.94, 0.12, 1.28), color: 0x7c5734, position: [0, 0.38, 0] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.42, 1.28), color: 0x6a492b, position: [-0.45, 0.62, 0] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.42, 1.28), color: 0x6a492b, position: [0.45, 0.62, 0] },
+    { geometry: new THREE.BoxGeometry(0.94, 0.42, 0.08), color: 0x5e4025, position: [0, 0.62, -0.62] },
+    { geometry: new THREE.BoxGeometry(0.94, 0.46, 0.09), color: 0x5e4025, position: [0, 0.64, 0.62] },
+    // Arched pioneer canvas wagon canopy ribs!
+    { geometry: new THREE.BoxGeometry(0.90, 0.08, 0.92), color: 0xeee4cf, position: [0, 1.18, -0.06] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.36, 0.92), color: 0xe3d7be, position: [-0.44, 0.98, -0.06] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.36, 0.92), color: 0xe3d7be, position: [0.44, 0.98, -0.06] },
     { geometry: new THREE.BoxGeometry(0.06, 0.06, 0.92), color: 0x543a22, position: [-0.24, 0.48, 1.02] },
     { geometry: new THREE.BoxGeometry(0.06, 0.06, 0.92), color: 0x543a22, position: [0.24, 0.48, 1.02] },
-    // Iron axle bars
     { geometry: new THREE.BoxGeometry(1.12, 0.07, 0.07), color: 0x383e45, position: [0, 0.28, 0.38] },
     { geometry: new THREE.BoxGeometry(1.12, 0.07, 0.07), color: 0x383e45, position: [0, 0.28, -0.38] },
-  ];
-  return mergeColoredGeometries(parts);
+  ]);
 }
 
-function buildSpokedWheelGeo(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [
-    { geometry: new THREE.TorusGeometry(0.26, 0.04, 6, 12), color: 0x4d341f, rotation: [0, Math.PI * 0.5, 0] },
-    { geometry: new THREE.CylinderGeometry(0.06, 0.06, 0.09, 6), color: 0x3a3f46, rotation: [0, 0, Math.PI * 0.5] },
-    { geometry: new THREE.BoxGeometry(0.03, 0.48, 0.04), color: 0x6f4d2e },
-    { geometry: new THREE.BoxGeometry(0.03, 0.04, 0.48), color: 0x6f4d2e },
-  ];
-  return mergeColoredGeometries(parts);
+function buildVoxelWheelGeo(): THREE.BufferGeometry {
+  // Crisp stepped voxel wagon wheel (pure boxes!)
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.08, 0.48, 0.10), color: 0x4d341f, position: [0, 0, 0.20] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.48, 0.10), color: 0x4d341f, position: [0, 0, -0.20] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.10, 0.48), color: 0x4d341f, position: [0, 0.20, 0] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.10, 0.48), color: 0x4d341f, position: [0, -0.20, 0] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.42, 0.05), color: 0x6f4d2e },
+    { geometry: new THREE.BoxGeometry(0.06, 0.05, 0.42), color: 0x6f4d2e },
+    { geometry: new THREE.BoxGeometry(0.10, 0.11, 0.11), color: 0x3a3f46 },
+  ]);
 }
 
 function buildArrowGeo(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.015, 0.015, 0.62, 5), color: 0xc29e68, rotation: [Math.PI * 0.5, 0, 0] },
-    { geometry: new THREE.ConeGeometry(0.042, 0.14, 4), color: 0xd0d8e0, position: [0, 0, 0.34], rotation: [Math.PI * 0.5, 0, 0] },
-    { geometry: new THREE.BoxGeometry(0.09, 0.02, 0.14), color: 0xd8463e, position: [0, 0, -0.26] },
+    { geometry: new THREE.BoxGeometry(0.035, 0.035, 0.60), color: 0xc29e68 },
+    { geometry: new THREE.BoxGeometry(0.07, 0.07, 0.12), color: 0xd0d8e0, position: [0, 0, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.03, 0.14), color: 0xd8463e, position: [0, 0, -0.26] },
   ]);
 }
 
 function buildBowGeo(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.TorusGeometry(0.22, 0.024, 5, 10, Math.PI), color: 0x7c532e, rotation: [0, Math.PI * 0.5, -Math.PI * 0.5] },
-    { geometry: new THREE.CylinderGeometry(0.008, 0.008, 0.44, 4), color: 0xeae2ce, position: [0, 0, -0.02] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.26, 0.05), color: 0x7c532e, position: [0, 0, 0.08] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.14, 0.05), color: 0x7c532e, position: [0, 0.18, 0.03] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.14, 0.05), color: 0x7c532e, position: [0, -0.18, 0.03] },
+    { geometry: new THREE.BoxGeometry(0.018, 0.44, 0.018), color: 0xeae2ce, position: [0, 0, -0.02] },
   ]);
 }
 
 function buildTorchGeo(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.028, 0.022, 0.42, 5), color: 0x5c3f24, position: [0, 0.18, 0] },
-    { geometry: new THREE.CylinderGeometry(0.048, 0.034, 0.12, 6), color: 0x3b2718, position: [0, 0.38, 0] },
+    { geometry: new THREE.BoxGeometry(0.055, 0.40, 0.055), color: 0x5c3f24, position: [0, 0.18, 0] },
+    { geometry: new THREE.BoxGeometry(0.085, 0.12, 0.085), color: 0x3b2718, position: [0, 0.38, 0] },
+  ]);
+}
+
+function buildVoxelCrowGeo(): THREE.BufferGeometry {
+  // Iconic soaring Valdecuervo Voxel Crow!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.16, 0.12, 0.36), color: 0x1b1e26, position: [0, 0, 0] },
+    { geometry: new THREE.BoxGeometry(0.12, 0.10, 0.12), color: 0x242834, position: [0, 0.04, 0.20] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.05, 0.10), color: 0xdba83d, position: [0, 0.02, 0.30] },
+    { geometry: new THREE.BoxGeometry(0.46, 0.04, 0.18), color: 0x1e222c, position: [-0.28, 0.04, 0.02] },
+    { geometry: new THREE.BoxGeometry(0.46, 0.04, 0.18), color: 0x1e222c, position: [0.28, 0.04, 0.02] },
+    { geometry: new THREE.BoxGeometry(0.16, 0.04, 0.14), color: 0x161920, position: [0, 0, -0.24] },
   ]);
 }
 
 /**
- * Articulated 3D Living Entities Renderer:
- * - Citizens, Raiders & Rival Tribe Members with smooth 3D turning, swinging legs/arms,
- *   distinct role outfits & headgear, and real 3D visible hand-held resources/weapons/torches.
- * - 3D Dogs, Cats, Antlered Deer (tilting head to drink!), Tusked Boars, Wolves.
- * - 3D Horse-Drawn Ore Carriage with rotating spoked wheels & visible mined ore cargo.
- * - Volumetric 3D Fire, Rising Embers, Chimney Smoke, Flying Arrows, Chosen Halos & Shockwaves.
+ * Premium Voxel + Hybrid 2-Bone IK Living Entities Renderer:
+ * - 10-part articulated voxel humanoids solved with analytic Law-of-Cosines 2-Bone IK
+ *   for ground-slope foot planting, natural knee/elbow flexion, dual-arm cargo carry,
+ *   bow draw, torch holding, and overhead work/combat strikes!
+ * - Pure voxel animals with slope-aligned body pitch, Pioneer Horse Supply Wagon with canvas arch,
+ *   10 soaring Valdecuervo voxel crows, volumetric voxel fires, additive glow halos & Pioneer Beacon.
  */
 export class LivingEntities3D {
   readonly group = new THREE.Group();
@@ -237,20 +290,22 @@ export class LivingEntities3D {
   private readonly smokeMat: THREE.MeshBasicMaterial;
   private readonly haloMat: THREE.MeshBasicMaterial;
   private readonly shockMat: THREE.MeshBasicMaterial;
+  private readonly beaconBeamMat: THREE.MeshBasicMaterial;
 
-  // Articulated Humanoid InstancedMeshes (all people rendered in 5 draw calls!)
+  // Articulated 10-Part Hybrid IK Voxel Humanoid InstancedMeshes (5 draw calls total!)
   private readonly torsoMesh: THREE.InstancedMesh;
   private readonly headMesh: THREE.InstancedMesh;
   private readonly hatMesh: THREE.InstancedMesh;
-  private readonly limbMesh: THREE.InstancedMesh;
+  private readonly upperLimbMesh: THREE.InstancedMesh;
+  private readonly lowerLimbMesh: THREE.InstancedMesh;
 
-  // Visible 3D Hand-Held Item InstancedMeshes (4 draw calls!)
+  // Visible 3D Voxel Hand-Held Item InstancedMeshes
   private readonly carryItemMesh: THREE.InstancedMesh;
   private readonly toolWeaponMesh: THREE.InstancedMesh;
   private readonly bowItemMesh: THREE.InstancedMesh;
   private readonly torchItemMesh: THREE.InstancedMesh;
 
-  // 3D Animals & Horse Carriage
+  // Voxel Animals, Wagon & Soaring Valdecuervo Crows
   private readonly dogMesh: THREE.InstancedMesh;
   private readonly catMesh: THREE.InstancedMesh;
   private readonly deerMesh: THREE.InstancedMesh;
@@ -260,8 +315,9 @@ export class LivingEntities3D {
   private readonly wagonMesh: THREE.InstancedMesh;
   private readonly wheelMesh: THREE.InstancedMesh;
   private readonly cargoOreMesh: THREE.InstancedMesh;
+  private readonly crowMesh: THREE.InstancedMesh;
 
-  // 3D Volumetric Fire, Additive Glow Halos, Smoke, Arrows, Chosen Aura Halos & Power Shockwaves
+  // Voxel Fire, Glow Halos, Smoke, Arrows, Chosen Halos, Power Shockwaves & Pioneer Waypoint Beacon
   private readonly flameOuterMesh: THREE.InstancedMesh;
   private readonly flameCoreMesh: THREE.InstancedMesh;
   private readonly glowHaloMesh: THREE.InstancedMesh;
@@ -270,22 +326,29 @@ export class LivingEntities3D {
   private readonly arrowMesh: THREE.InstancedMesh;
   private readonly haloMesh: THREE.InstancedMesh;
   private readonly shockMesh: THREE.InstancedMesh;
+  private readonly pioneerBeaconMesh: THREE.Mesh;
 
-  private readonly prevPos = new Map<string, { x: number; z: number; yaw: number }>();
+  private readonly prevPos = new Map<string, { x: number; z: number; yaw: number; speed: number }>();
 
   constructor(_grainTexture: THREE.Texture) {
+    // Pure voxel BoxGeometries already carry exact flat face normals -> vertex-lit Lambert = 10x faster on mobile GPUs!
     this.stdMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
     });
 
     this.whiteStdMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      color: 0xffffff,
+    });
+
+    const plainWhiteMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
     });
 
     this.flameOuterMat = new THREE.MeshBasicMaterial({
       color: 0xff6b1c,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.90,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -293,7 +356,7 @@ export class LivingEntities3D {
     this.flameCoreMat = new THREE.MeshBasicMaterial({
       color: 0xfff0a8,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -302,14 +365,14 @@ export class LivingEntities3D {
       map: createRadialGlowTexture(),
       color: 0xffb85c,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.54,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
 
     this.smokeMat = new THREE.MeshBasicMaterial({
-      color: 0xd8d8d4,
+      color: 0xdcdcd6,
       transparent: true,
       opacity: 0.36,
       depthWrite: false,
@@ -332,6 +395,14 @@ export class LivingEntities3D {
       depthWrite: false,
     });
 
+    this.beaconBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xffd55c,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
     const addInst = (
       geom: THREE.BufferGeometry,
       mat: THREE.Material,
@@ -350,66 +421,75 @@ export class LivingEntities3D {
     };
 
     const MAX_HUMANS = 96;
-    this.torsoMesh = addInst(new THREE.CylinderGeometry(0.14, 0.19, 0.44, 7), this.whiteStdMat, MAX_HUMANS, true, true);
-    this.headMesh = addInst(new THREE.SphereGeometry(0.145, 8, 7), this.whiteStdMat, MAX_HUMANS, false, true);
-    this.hatMesh = addInst(new THREE.CylinderGeometry(0.11, 0.16, 0.13, 7), this.whiteStdMat, MAX_HUMANS, false, true);
-    this.limbMesh = addInst(new THREE.BoxGeometry(0.085, 0.28, 0.085), this.whiteStdMat, MAX_HUMANS * 4, false, true);
+    this.torsoMesh = addInst(buildVoxelTorsoGeo(), this.whiteStdMat, MAX_HUMANS, true, true);
+    this.headMesh = addInst(buildVoxelHeadGeo(), this.whiteStdMat, MAX_HUMANS, false, true);
+    this.hatMesh = addInst(buildVoxelHatGeo(), this.whiteStdMat, MAX_HUMANS, false, true);
+    this.upperLimbMesh = addInst(new THREE.BoxGeometry(0.095, 0.19, 0.095), plainWhiteMat, MAX_HUMANS * 4, false, true);
+    this.lowerLimbMesh = addInst(new THREE.BoxGeometry(0.088, 0.19, 0.095), plainWhiteMat, MAX_HUMANS * 4, false, true);
 
-    this.carryItemMesh = addInst(new THREE.BoxGeometry(0.22, 0.18, 0.20), this.whiteStdMat, MAX_HUMANS, false, true);
-    this.toolWeaponMesh = addInst(new THREE.BoxGeometry(0.055, 0.62, 0.055), this.whiteStdMat, MAX_HUMANS, false, true);
+    this.carryItemMesh = addInst(new THREE.BoxGeometry(0.24, 0.20, 0.22), plainWhiteMat, MAX_HUMANS, false, true);
+    this.toolWeaponMesh = addInst(new THREE.BoxGeometry(0.06, 0.62, 0.06), plainWhiteMat, MAX_HUMANS, false, true);
     this.bowItemMesh = addInst(buildBowGeo(), this.stdMat, 32, false, true);
     this.torchItemMesh = addInst(buildTorchGeo(), this.stdMat, 48, false, true);
 
     this.dogMesh = addInst(buildDogGeo(), this.stdMat, 16, false, true);
     this.catMesh = addInst(buildCatGeo(), this.stdMat, 16, false, true);
-    this.deerMesh = addInst(buildDeerGeo(), this.stdMat, 32, true, true);
+    this.deerMesh = addInst(buildDeerGeo(), this.stdMat, 32, false, true);
     this.boarMesh = addInst(buildBoarGeo(), this.stdMat, 24, false, true);
     this.wolfMesh = addInst(buildWolfGeo(), this.stdMat, 24, false, true);
 
     this.horseMesh = addInst(buildHorseGeo(), this.stdMat, 6, true, true);
     this.wagonMesh = addInst(buildWagonBodyGeo(), this.stdMat, 6, true, true);
-    this.wheelMesh = addInst(buildSpokedWheelGeo(), this.stdMat, 24, false, true);
-    this.cargoOreMesh = addInst(new THREE.DodecahedronGeometry(0.14, 0), this.whiteStdMat, 24, false, true);
+    this.wheelMesh = addInst(buildVoxelWheelGeo(), this.stdMat, 24, false, true);
+    this.cargoOreMesh = addInst(new THREE.BoxGeometry(0.22, 0.18, 0.22), plainWhiteMat, 24, false, true);
+    this.crowMesh = addInst(buildVoxelCrowGeo(), this.stdMat, 12, false, false);
 
-    this.flameOuterMesh = addInst(new THREE.OctahedronGeometry(0.16, 0), this.flameOuterMat, 96, false, false);
-    this.flameCoreMesh = addInst(new THREE.OctahedronGeometry(0.095, 0), this.flameCoreMat, 96, false, false);
+    // Pure voxel cube flames, sparks & smoke!
+    this.flameOuterMesh = addInst(new THREE.BoxGeometry(0.22, 0.26, 0.22), this.flameOuterMat, 96, false, false);
+    this.flameCoreMesh = addInst(new THREE.BoxGeometry(0.13, 0.18, 0.13), this.flameCoreMat, 96, false, false);
     this.glowHaloMesh = addInst(new THREE.PlaneGeometry(1.0, 1.0), this.glowHaloMat, 96, false, false);
-    this.emberMesh = addInst(new THREE.OctahedronGeometry(0.042, 0), this.flameCoreMat, 128, false, false);
-    this.smokeMesh = addInst(new THREE.IcosahedronGeometry(0.19, 0), this.smokeMat, 64, false, false);
+    this.emberMesh = addInst(new THREE.BoxGeometry(0.065, 0.065, 0.065), this.flameCoreMat, 128, false, false);
+    this.smokeMesh = addInst(new THREE.BoxGeometry(0.26, 0.24, 0.26), this.smokeMat, 64, false, false);
     this.arrowMesh = addInst(buildArrowGeo(), this.stdMat, 32, false, false);
     this.haloMesh = addInst(new THREE.RingGeometry(0.36, 0.48, 24), this.haloMat, 16, false, false);
-    this.shockMesh = addInst(new THREE.SphereGeometry(1.0, 12, 10), this.shockMat, 16, false, false);
+    this.shockMesh = addInst(new THREE.BoxGeometry(1.2, 0.8, 1.2), this.shockMat, 16, false, false);
+
+    // Golden 3D Voxel Pioneer Waypoint Beacon (guides the 2 founding couples before founding!)
+    this.pioneerBeaconMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.8, 0.18), this.beaconBeamMat);
+    this.pioneerBeaconMesh.visible = false;
+    this.group.add(this.pioneerBeaconMesh);
   }
 
-  /**
-   * Smoothly interpolates rendered 3D position & facing yaw at full 60 FPS between 10 Hz worker snapshots
-   * (eliminating 10 Hz visual steppiness while staying strictly deterministic in the simulation worker!).
-   */
   private resolvePose(
     key: string,
     targetX: number,
     targetZ: number,
     fallbackFacing: number,
     dtSec: number,
-  ): { x: number; z: number; yaw: number } {
+  ): { x: number; z: number; yaw: number; speed: number } {
     const prev = this.prevPos.get(key);
     if (!prev) {
       const y0 = fallbackFacing >= 0 ? Math.PI * 0.4 : -Math.PI * 0.4;
-      const entry = { x: targetX, z: targetZ, yaw: y0 };
+      const entry = { x: targetX, z: targetZ, yaw: y0, speed: 0 };
       this.prevPos.set(key, entry);
       return entry;
     }
     const dx = targetX - prev.x;
     const dz = targetZ - prev.z;
     const distSq = dx * dx + dz * dz;
+    const invDt = 1 / Math.max(0.008, dtSec);
     if (distSq > 12.25) {
-      // Teleport / village founding snap
       prev.x = targetX;
       prev.z = targetZ;
+      prev.speed = 0;
     } else {
       const alpha = Math.min(1, Math.max(0.12, dtSec * 14));
-      prev.x += dx * alpha;
-      prev.z += dz * alpha;
+      const stepX = dx * alpha;
+      const stepZ = dz * alpha;
+      prev.x += stepX;
+      prev.z += stepZ;
+      const instSpeed = Math.hypot(stepX, stepZ) * invDt;
+      prev.speed = prev.speed * 0.72 + instSpeed * 0.28;
     }
     if (distSq > 0.00025) {
       const target = Math.atan2(dx, dz);
@@ -434,7 +514,8 @@ export class LivingEntities3D {
     walkHeightSampler: (wx: number, wz: number) => number = (x, z) => sampleWalkHeight(snapshot.seed, x, z),
   ): void {
     let humanCount = 0;
-    let limbCount = 0;
+    let upperLimbCount = 0;
+    let lowerLimbCount = 0;
     let carryCount = 0;
     let toolCount = 0;
     let bowCount = 0;
@@ -468,39 +549,37 @@ export class LivingEntities3D {
       const idx = flameCount++;
 
       DUMMY.position.set(fx, fy + 0.10 * scale, fz);
-      DUMMY.rotation.set(Math.sin(elapsedSec * 7 + phase) * 0.2, elapsedSec * 3.0 + phase, 0);
+      DUMMY.rotation.set(0, elapsedSec * 2.6 + phase, 0);
       DUMMY.scale.set(scale * flickA, scale * 1.45 * flickB, scale * flickA);
       DUMMY.updateMatrix();
       this.flameOuterMesh.setMatrixAt(idx, DUMMY.matrix);
 
       DUMMY.position.set(fx, fy + 0.08 * scale, fz);
-      DUMMY.rotation.set(0, -elapsedSec * 4.2 + phase, 0);
+      DUMMY.rotation.set(0, -elapsedSec * 3.8 + phase, 0);
       DUMMY.scale.set(scale * 0.72 * flickB, scale * 1.2 * flickA, scale * 0.72 * flickB);
       DUMMY.updateMatrix();
       this.flameCoreMesh.setMatrixAt(idx, DUMMY.matrix);
 
-      // Soft warm bloom halo around every flame (1 draw call total — zero UnrealBloomPass lag!)
       pushGlowHalo(fx, fy + 0.14 * scale, fz, scale * (1.35 + nightFactor * 0.65) * flickA, false);
       if (groundY !== undefined && nightFactor > 0.18) {
         pushGlowHalo(fx, groundY + 0.06, fz, scale * 3.4, true);
       }
 
-      // Rising incandescent embers
-      for (let e = 0; e < 1 && emberCount < 128; e++) {
+      if (emberCount < 128) {
         const ep = (elapsedSec * 1.1 + phase * 0.37) % 1;
         const ex = fx + Math.sin(ep * 10 + phase) * 0.16 * scale;
         const ey = fy + 0.18 * scale + ep * 0.95 * scale;
         const ez = fz + Math.cos(ep * 9 + phase) * 0.16 * scale;
         const es = (1 - ep * 0.7) * scale;
         DUMMY.position.set(ex, ey, ez);
-        DUMMY.rotation.set(0, ep * 6, 0);
+        DUMMY.rotation.set(0, ep * 4, 0);
         DUMMY.scale.setScalar(es);
         DUMMY.updateMatrix();
         this.emberMesh.setMatrixAt(emberCount++, DUMMY.matrix);
       }
     };
 
-    const pushHumanoid = (opts: {
+    const pushVoxelHumanoidIK = (opts: {
       key: string;
       x: number;
       z: number;
@@ -516,101 +595,204 @@ export class LivingEntities3D {
       hasTorch: boolean;
       isChosen: boolean;
     }): void => {
-      if (humanCount >= 96 || limbCount + 4 > 384) return;
+      if (humanCount >= 96 || upperLimbCount + 4 > 384 || lowerLimbCount + 4 > 384) return;
       const pose = this.resolvePose(opts.key, opts.x, opts.z, opts.facing, dtSec);
       const px = pose.x;
       const pz = pose.z;
       const yaw = pose.yaw;
-      const gy = walkHeightSampler(px, pz);
       const s = opts.scale;
-      const stride = Math.sin(opts.animPhase) * 0.52;
-      const bob = Math.abs(Math.sin(opts.animPhase)) * 0.045 * s;
+      const gy = walkHeightSampler(px, pz);
 
       const sinY = Math.sin(yaw);
       const cosY = Math.cos(yaw);
       const rightX = cosY;
       const rightZ = -sinY;
 
+      // Hybrid movement blend (0 = idle breathing, 1 = brisk stride)
+      const moveWeight = Math.min(1, pose.speed * 0.55 + (opts.swing > 0.05 ? 0.2 : 0));
+      const hipHeight = 0.36 * s;
+      const thighLen = 0.19 * s;
+      const shinLen = 0.19 * s;
+
+      // 1. Sample EXACT world terrain heights beneath left & right step targets for true Hybrid Foot Planting IK!
+      const leftStep = computeHybridFootTarget(opts.animPhase, moveWeight, 0.22 * s, 0.14 * s, hipHeight, 0);
+      const rightStep = computeHybridFootTarget(opts.animPhase + Math.PI, moveWeight, 0.22 * s, 0.14 * s, hipHeight, 0);
+
+      const lFootWorldX = px - rightX * 0.095 * s + sinY * leftStep.tz;
+      const lFootWorldZ = pz - rightZ * 0.095 * s + cosY * leftStep.tz;
+      const rFootWorldX = px + rightX * 0.095 * s + sinY * rightStep.tz;
+      const rFootWorldZ = pz + rightZ * 0.095 * s + cosY * rightStep.tz;
+
+      const lGroundDelta = Math.max(-0.18 * s, Math.min(0.18 * s, walkHeightSampler(lFootWorldX, lFootWorldZ) - gy));
+      const rGroundDelta = Math.max(-0.18 * s, Math.min(0.18 * s, walkHeightSampler(rFootWorldX, rFootWorldZ) - gy));
+
+      // Pelvis drops smoothly on slopes so neither leg hyperextends or floats!
+      const lowestFootDelta = Math.min(lGroundDelta, rGroundDelta);
+      const breath = Math.sin(elapsedSec * 2.8 + opts.x) * 0.012 * s;
+      const strideBob = Math.abs(Math.sin(opts.animPhase)) * 0.032 * s * moveWeight;
+      const pelvisY = gy + hipHeight + Math.min(0, lowestFootDelta * 0.65) + strideBob + breath;
+
+      // Torso forward lean & dynamic counter-twist
+      const torsoPitch = moveWeight * 0.11 + (opts.swing > 0.05 ? Math.sin(opts.swing * Math.PI) * 0.24 : 0);
+      const torsoRoll = Math.sin(opts.animPhase) * 0.045 * moveWeight;
+      const torsoYaw = yaw + Math.cos(opts.animPhase) * 0.07 * moveWeight;
+
       const idx = humanCount++;
 
-      // Torso
-      DUMMY.position.set(px, gy + 0.44 * s + bob, pz);
-      DUMMY.rotation.set(0, yaw, 0);
+      // Torso (voxel tunic + belt)
+      DUMMY.position.set(px, pelvisY + 0.18 * s, pz);
+      DUMMY.rotation.set(torsoPitch, torsoYaw, torsoRoll, 'YXZ');
       DUMMY.scale.setScalar(s);
       DUMMY.updateMatrix();
       this.torsoMesh.setMatrixAt(idx, DUMMY.matrix);
       this.torsoMesh.setColorAt(idx, COL.setHex(opts.bodyColor));
 
-      // Head
-      DUMMY.position.set(px, gy + 0.78 * s + bob, pz);
-      DUMMY.rotation.set(0, yaw, 0);
+      // Head Look-At IK (subtle natural head glance + stabilized horizon level!)
+      const headLookYaw = yaw + Math.sin(elapsedSec * 1.1 + idx * 1.7) * 0.18 * (1 - moveWeight * 0.6);
+      const headLookPitch = opts.swing > 0.05 ? 0.16 : Math.sin(elapsedSec * 1.6 + idx) * 0.05;
+      DUMMY.position.set(px + sinY * torsoPitch * 0.22 * s, pelvisY + 0.50 * s, pz + cosY * torsoPitch * 0.22 * s);
+      DUMMY.rotation.set(headLookPitch, headLookYaw, 0, 'YXZ');
       DUMMY.scale.setScalar(s);
       DUMMY.updateMatrix();
       this.headMesh.setMatrixAt(idx, DUMMY.matrix);
       this.headMesh.setColorAt(idx, COL.setHex(opts.skinColor));
 
-      // Hat / Helmet / Hood / Golden Crown
-      DUMMY.position.set(px, gy + 0.90 * s + bob, pz);
-      DUMMY.rotation.set(0, yaw, 0);
-      DUMMY.scale.set(s * (opts.isChosen ? 1.15 : 1.0), s * (opts.isChosen ? 0.72 : 1.0), s * (opts.isChosen ? 1.15 : 1.0));
+      // Voxel Hair / Helmet / Golden Crown locked to Head Look-At transform
+      DUMMY.position.set(px + sinY * torsoPitch * 0.22 * s, pelvisY + 0.62 * s, pz + cosY * torsoPitch * 0.22 * s);
+      DUMMY.rotation.set(headLookPitch, headLookYaw, 0, 'YXZ');
+      DUMMY.scale.set(s * (opts.isChosen ? 1.12 : 1.0), s * (opts.isChosen ? 0.85 : 1.0), s * (opts.isChosen ? 1.12 : 1.0));
       DUMMY.updateMatrix();
       this.hatMesh.setMatrixAt(idx, DUMMY.matrix);
-      this.hatMesh.setColorAt(idx, COL.setHex(opts.isChosen ? 0xf5c84c : opts.hatColor));
+      this.hatMesh.setColorAt(idx, COL.setHex(opts.isChosen ? 0xf7cf4c : opts.hatColor));
 
-      // 2 Legs (striding smoothly)
-      const legOffsets: readonly [number, number][] = [
-        [-0.085 * s, stride],
-        [0.085 * s, -stride],
+      // 2. ANALYTIC 2-BONE LEG IK (Thigh + Knee + Shin/Boot planted to voxel terrain!)
+      const bootColor = 0x2a211b;
+      const legSpecs: readonly [number, number, number][] = [
+        [-0.095 * s, leftStep.tz, leftStep.ty + lGroundDelta - (pelvisY - (gy + hipHeight))],
+        [0.095 * s, rightStep.tz, rightStep.ty + rGroundDelta - (pelvisY - (gy + hipHeight))],
       ];
-      for (const [side, ang] of legOffsets) {
-        const li = limbCount++;
-        DUMMY.position.set(px + rightX * side, gy + 0.16 * s, pz + rightZ * side);
-        DUMMY.rotation.set(ang, yaw, 0);
-        DUMMY.scale.set(s, s * 1.05, s);
+      for (const [sideX, targetZ, targetY] of legSpecs) {
+        solveTwoBoneIkSagittal(targetZ, targetY, thighLen, shinLen, 1, IK_TMP);
+        const hx = px + rightX * sideX;
+        const hz = pz + rightZ * sideX;
+
+        const uIdx = upperLimbCount++;
+        DUMMY.position.set(hx + sinY * IK_TMP.upperMidZ, pelvisY + IK_TMP.upperMidY, hz + cosY * IK_TMP.upperMidZ);
+        DUMMY.rotation.set(IK_TMP.upperPitch, yaw, 0, 'YXZ');
+        DUMMY.scale.set(s * 0.96, s * 1.02, s * 0.96);
         DUMMY.updateMatrix();
-        this.limbMesh.setMatrixAt(li, DUMMY.matrix);
-        this.limbMesh.setColorAt(li, COL.setHex(opts.legColor));
+        this.upperLimbMesh.setMatrixAt(uIdx, DUMMY.matrix);
+        this.upperLimbMesh.setColorAt(uIdx, COL.setHex(opts.legColor));
+
+        const lIdx = lowerLimbCount++;
+        DUMMY.position.set(hx + sinY * IK_TMP.lowerMidZ, pelvisY + IK_TMP.lowerMidY, hz + cosY * IK_TMP.lowerMidZ);
+        DUMMY.rotation.set(IK_TMP.lowerPitch, yaw, 0, 'YXZ');
+        DUMMY.scale.set(s * 0.94, s * 1.02, s * 1.08);
+        DUMMY.updateMatrix();
+        this.lowerLimbMesh.setMatrixAt(lIdx, DUMMY.matrix);
+        this.lowerLimbMesh.setColorAt(lIdx, COL.setHex(bootColor));
       }
 
-      // Left & Right Arms (swinging + overhead action swing!)
-      const leftArmAng = opts.hasTorch ? -1.05 : -stride * 0.7;
-      const rightArmAng = opts.swing > 0.05 ? -0.95 - Math.sin(opts.swing * Math.PI) * 1.25 : stride * 0.7 - (opts.heldItem !== HeldItemKind.None ? 0.42 : 0);
+      // 3. ANALYTIC 2-BONE ARM IK (Upper Arm + Bent Elbow + Forearm/Hand!)
+      const shoulderY = pelvisY + 0.31 * s;
+      const upperArmLen = 0.165 * s;
+      const foreArmLen = 0.165 * s;
 
-      const armDefs: readonly [number, number][] = [
-        [-0.21 * s, leftArmAng],
-        [0.21 * s, rightArmAng],
-      ];
-      for (const [side, ang] of armDefs) {
-        const li = limbCount++;
-        DUMMY.position.set(px + rightX * side, gy + 0.48 * s + bob, pz + rightZ * side);
-        DUMMY.rotation.set(ang, yaw, 0);
-        DUMMY.scale.set(s * 0.88, s * 0.96, s * 0.88);
-        DUMMY.updateMatrix();
-        this.limbMesh.setMatrixAt(li, DUMMY.matrix);
-        this.limbMesh.setColorAt(li, COL.setHex(opts.bodyColor));
+      const isCarryingCargo =
+        opts.heldItem === HeldItemKind.Wood ||
+        opts.heldItem === HeldItemKind.Stone ||
+        opts.heldItem === HeldItemKind.Iron ||
+        opts.heldItem === HeldItemKind.Meat ||
+        opts.heldItem === HeldItemKind.Fish ||
+        opts.heldItem === HeldItemKind.Food ||
+        opts.heldItem === HeldItemKind.Pelts;
+      const isBow = opts.heldItem === HeldItemKind.Bow;
+
+      // Left hand target (Torch Hold IK / Dual-Arm Carry IK / Bow Aim IK / Natural Counter-Swing)
+      let leftHandZ = -Math.sin(opts.animPhase) * 0.18 * s * moveWeight;
+      let leftHandY = -0.28 * s + Math.abs(Math.sin(opts.animPhase)) * 0.04 * s * moveWeight;
+      if (opts.hasTorch || opts.heldItem === HeldItemKind.Torch) {
+        leftHandZ = 0.25 * s;
+        leftHandY = 0.04 * s + Math.sin(elapsedSec * 4.5 + idx) * 0.02 * s;
+      } else if (isCarryingCargo) {
+        leftHandZ = 0.24 * s;
+        leftHandY = -0.10 * s;
+      } else if (isBow) {
+        leftHandZ = 0.28 * s;
+        leftHandY = -0.02 * s;
       }
 
-      // Visible 3D Hand-Held Item in Right Hand
-      const handRx = px + rightX * 0.24 * s + sinY * 0.22 * s;
-      const handRy = gy + 0.44 * s + bob + (opts.swing > 0.05 ? Math.sin(opts.swing * Math.PI) * 0.22 : 0);
-      const handRz = pz + rightZ * 0.24 * s + cosY * 0.22 * s;
+      // Right hand target (Overhead Action Swing IK / Carry IK / Bow Draw IK / Tool Carry / Swing)
+      let rightHandZ = Math.sin(opts.animPhase) * 0.18 * s * moveWeight;
+      let rightHandY = -0.28 * s + Math.abs(Math.sin(opts.animPhase)) * 0.04 * s * moveWeight;
+      if (opts.swing > 0.05) {
+        const sw = Math.sin(opts.swing * Math.PI);
+        rightHandZ = (0.12 + sw * 0.22) * s;
+        rightHandY = (-0.06 + sw * 0.32) * s;
+      } else if (isCarryingCargo) {
+        rightHandZ = 0.24 * s;
+        rightHandY = -0.10 * s;
+      } else if (isBow) {
+        rightHandZ = 0.08 * s;
+        rightHandY = -0.01 * s;
+      } else if (opts.heldItem !== HeldItemKind.None) {
+        rightHandZ = 0.17 * s + Math.sin(opts.animPhase) * 0.08 * s * moveWeight;
+        rightHandY = -0.17 * s;
+      }
 
-      if (opts.heldItem === HeldItemKind.Bow && bowCount < 32) {
-        DUMMY.position.set(handRx, handRy + 0.08 * s, handRz);
+      let resolvedRightHandX = px + rightX * 0.22 * s;
+      let resolvedRightHandY = shoulderY - 0.24 * s;
+      let resolvedRightHandZ = pz + rightZ * 0.22 * s;
+      let resolvedLeftHandX = px - rightX * 0.22 * s;
+      let resolvedLeftHandY = shoulderY - 0.24 * s;
+      let resolvedLeftHandZ = pz - rightZ * 0.22 * s;
+      let rightLowerPitch = 0;
+
+      const armTargets: readonly [number, number, number, boolean][] = [
+        [-0.215 * s, leftHandZ, leftHandY, false],
+        [0.215 * s, rightHandZ, rightHandY, true],
+      ];
+      for (const [sideX, targetZ, targetY, isRight] of armTargets) {
+        solveTwoBoneIkSagittal(targetZ, targetY, upperArmLen, foreArmLen, -1, IK_TMP);
+        const sx = px + rightX * sideX;
+        const sz = pz + rightZ * sideX;
+
+        const uIdx = upperLimbCount++;
+        DUMMY.position.set(sx + sinY * IK_TMP.upperMidZ, shoulderY + IK_TMP.upperMidY, sz + cosY * IK_TMP.upperMidZ);
+        DUMMY.rotation.set(IK_TMP.upperPitch, yaw, 0, 'YXZ');
+        DUMMY.scale.set(s * 0.86, s * 0.94, s * 0.86);
+        DUMMY.updateMatrix();
+        this.upperLimbMesh.setMatrixAt(uIdx, DUMMY.matrix);
+        this.upperLimbMesh.setColorAt(uIdx, COL.setHex(opts.bodyColor));
+
+        const lIdx = lowerLimbCount++;
+        DUMMY.position.set(sx + sinY * IK_TMP.lowerMidZ, shoulderY + IK_TMP.lowerMidY, sz + cosY * IK_TMP.lowerMidZ);
+        DUMMY.rotation.set(IK_TMP.lowerPitch, yaw, 0, 'YXZ');
+        DUMMY.scale.set(s * 0.80, s * 0.92, s * 0.80);
+        DUMMY.updateMatrix();
+        this.lowerLimbMesh.setMatrixAt(lIdx, DUMMY.matrix);
+        this.lowerLimbMesh.setColorAt(lIdx, COL.setHex(opts.skinColor));
+
+        if (isRight) {
+          resolvedRightHandX = sx + sinY * IK_TMP.endZ;
+          resolvedRightHandY = shoulderY + IK_TMP.endY;
+          resolvedRightHandZ = sz + cosY * IK_TMP.endZ;
+          rightLowerPitch = IK_TMP.lowerPitch;
+        } else {
+          resolvedLeftHandX = sx + sinY * IK_TMP.endZ;
+          resolvedLeftHandY = shoulderY + IK_TMP.endY;
+          resolvedLeftHandZ = sz + cosY * IK_TMP.endZ;
+        }
+      }
+
+      // 4. Attach Visible 3D Voxel Items directly onto the IK-Solved Hands!
+      if (isBow && bowCount < 32) {
+        DUMMY.position.set(resolvedLeftHandX, resolvedLeftHandY + 0.04 * s, resolvedLeftHandZ);
         DUMMY.rotation.set(0, yaw, 0);
         DUMMY.scale.setScalar(s);
         DUMMY.updateMatrix();
         this.bowItemMesh.setMatrixAt(bowCount++, DUMMY.matrix);
-      } else if (
-        (opts.heldItem === HeldItemKind.Wood ||
-          opts.heldItem === HeldItemKind.Stone ||
-          opts.heldItem === HeldItemKind.Iron ||
-          opts.heldItem === HeldItemKind.Meat ||
-          opts.heldItem === HeldItemKind.Fish ||
-          opts.heldItem === HeldItemKind.Food ||
-          opts.heldItem === HeldItemKind.Pelts) &&
-        carryCount < 96
-      ) {
+      } else if (isCarryingCargo && carryCount < 96) {
         const ci = carryCount++;
         const itemColor =
           opts.heldItem === HeldItemKind.Wood
@@ -628,7 +810,11 @@ export class LivingEntities3D {
                       : 0xa68963;
         const sx = opts.heldItem === HeldItemKind.Wood ? 1.55 : opts.heldItem === HeldItemKind.Fish ? 1.35 : 1.0;
         const sy = opts.heldItem === HeldItemKind.Fish ? 0.55 : 0.95;
-        DUMMY.position.set(px + sinY * 0.24 * s, gy + 0.44 * s + bob, pz + cosY * 0.24 * s);
+        DUMMY.position.set(
+          (resolvedLeftHandX + resolvedRightHandX) * 0.5,
+          (resolvedLeftHandY + resolvedRightHandY) * 0.5 + 0.04 * s,
+          (resolvedLeftHandZ + resolvedRightHandZ) * 0.5,
+        );
         DUMMY.rotation.set(0, yaw, 0);
         DUMMY.scale.set(sx * s, sy * s, 0.9 * s);
         DUMMY.updateMatrix();
@@ -657,32 +843,36 @@ export class LivingEntities3D {
               : opts.heldItem === HeldItemKind.FishingRod
                 ? 0x8c663e
                 : 0x7b858f;
-        DUMMY.position.set(handRx, handRy + (isLong ? 0.24 : 0.10) * s, handRz);
-        DUMMY.rotation.set(0.35 + rightArmAng * 0.65, yaw, 0);
+        DUMMY.position.set(resolvedRightHandX, resolvedRightHandY + (isLong ? 0.24 : 0.12) * s, resolvedRightHandZ);
+        DUMMY.rotation.set(0.55 + rightLowerPitch * 0.85, yaw, 0, 'YXZ');
         DUMMY.scale.set(s, s * (isLong ? 1.75 : 1.05), s);
         DUMMY.updateMatrix();
         this.toolWeaponMesh.setMatrixAt(ti, DUMMY.matrix);
         this.toolWeaponMesh.setColorAt(ti, COL.setHex(tCol));
 
         if (opts.heldItem === HeldItemKind.SacredStaff) {
-          pushFire(handRx, handRy + 0.72 * s, handRz, 0.55, px + pz);
+          pushFire(resolvedRightHandX, resolvedRightHandY + 0.72 * s, resolvedRightHandZ, 0.55, px + pz);
         }
       }
 
-      // Lit Torch held in Left Hand (expeditions, night guards, raiders!)
+      // Lit Voxel Torch locked cleanly onto the IK-solved Left Hand!
       if ((opts.hasTorch || opts.heldItem === HeldItemKind.Torch) && torchCount < 48) {
-        const tx = px - rightX * 0.24 * s + sinY * 0.22 * s;
-        const ty = gy + 0.52 * s + bob;
-        const tz = pz - rightZ * 0.24 * s + cosY * 0.22 * s;
-        DUMMY.position.set(tx, ty, tz);
-        DUMMY.rotation.set(0.22, yaw, 0);
+        DUMMY.position.set(resolvedLeftHandX, resolvedLeftHandY + 0.04 * s, resolvedLeftHandZ);
+        DUMMY.rotation.set(0.18, yaw, 0, 'YXZ');
         DUMMY.scale.setScalar(s);
         DUMMY.updateMatrix();
         this.torchItemMesh.setMatrixAt(torchCount++, DUMMY.matrix);
-        pushFire(tx, ty + 0.42 * s, tz, 0.58, px * 2.1 + pz);
+        pushFire(resolvedLeftHandX, resolvedLeftHandY + 0.44 * s, resolvedLeftHandZ, 0.58, px * 2.1 + pz);
 
         if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: tx, y: ty + 0.55, z: tz, color: 0xff9d42, intensity: 1.9, distance: 6.5 });
+          dynamicLightsOut.push({
+            x: resolvedLeftHandX,
+            y: resolvedLeftHandY + 0.55,
+            z: resolvedLeftHandZ,
+            color: 0xff9d42,
+            intensity: 1.9,
+            distance: 6.5,
+          });
         }
       }
 
@@ -703,10 +893,10 @@ export class LivingEntities3D {
       }
     };
 
-    // 1. Citizens
+    // 1. Citizens (including the 2 Founding Pioneer Couples!)
     for (const c of snapshot.citizens) {
       const isChild = c.sexAge === SexAge.Child;
-      pushHumanoid({
+      pushVoxelHumanoidIK({
         key: `c:${c.id}`,
         x: c.x,
         z: c.y,
@@ -715,7 +905,7 @@ export class LivingEntities3D {
         swing: c.actionSwing,
         scale: isChild ? 0.72 : 1.0,
         bodyColor: c.isChosen ? 0xd9a83c : (ROLE_COLORS[c.role] ?? 0x667788),
-        skinColor: c.id % 2 === 0 ? 0xe6c2a2 : 0xd2a47f,
+        skinColor: c.id % 2 === 0 ? 0xe8c4a4 : 0xd4a681,
         hatColor: ROLE_HAT_COLORS[c.role] ?? 0x4f3a26,
         legColor: 0x3b3129,
         heldItem: c.heldItem,
@@ -726,7 +916,7 @@ export class LivingEntities3D {
 
     // 2. Hostile Raiders
     for (const r of snapshot.raiders) {
-      pushHumanoid({
+      pushVoxelHumanoidIK({
         key: `r:${r.id}`,
         x: r.x,
         z: r.y,
@@ -746,7 +936,7 @@ export class LivingEntities3D {
 
     // 3. Rival Tribe Members
     for (const m of snapshot.tribeMembers) {
-      pushHumanoid({
+      pushVoxelHumanoidIK({
         key: `t:${m.id}`,
         x: m.x,
         z: m.y,
@@ -764,15 +954,25 @@ export class LivingEntities3D {
       });
     }
 
-    // 4. Pets (Dogs & Cats)
+    // Quadruped slope-pitch helper for natural hill climbing!
+    const slopePitch = (x: number, z: number, yaw: number, halfLen: number): number => {
+      const sY = Math.sin(yaw) * halfLen;
+      const cY = Math.cos(yaw) * halfLen;
+      const yF = walkHeightSampler(x + sY, z + cY);
+      const yB = walkHeightSampler(x - sY, z - cY);
+      return Math.max(-0.45, Math.min(0.45, Math.atan2(yB - yF, halfLen * 2)));
+    };
+
+    // 4. Voxel Pets (Dogs & Cats)
     let dogCount = 0;
     let catCount = 0;
     for (const p of snapshot.pets) {
       const pose = this.resolvePose(`p:${p.id}`, p.x, p.y, p.facing, dtSec);
       const gy = walkHeightSampler(pose.x, pose.z);
       const bounce = Math.abs(Math.sin(p.animPhase)) * 0.04 + (p.alertTicks > 0 ? Math.abs(Math.sin(elapsedSec * 16)) * 0.08 : 0);
+      const pitch = slopePitch(pose.x, pose.z, pose.yaw, 0.24);
       DUMMY.position.set(pose.x, gy + bounce, pose.z);
-      DUMMY.rotation.set(0, pose.yaw, 0);
+      DUMMY.rotation.set(pitch, pose.yaw, 0, 'YXZ');
       DUMMY.scale.setScalar(1);
       DUMMY.updateMatrix();
       if (p.species === PetSpecies.Dog && dogCount < 16) {
@@ -782,7 +982,7 @@ export class LivingEntities3D {
       }
     }
 
-    // 5. Wildlife (Antlered Deer drinking at shore, Tusked Boars, Wolves)
+    // 5. Voxel Wildlife (Slope-aligned Deer drinking at shore, Boars, Wolves)
     let deerCount = 0;
     let boarCount = 0;
     let wolfCount = 0;
@@ -790,9 +990,9 @@ export class LivingEntities3D {
       const pose = this.resolvePose(`w:${w.id}`, w.x, w.y, w.facing, dtSec);
       const gy = walkHeightSampler(pose.x, pose.z);
       const bounce = Math.abs(Math.sin(w.animPhase)) * 0.05;
-      const drinkTilt = w.drinking ? 0.38 : 0;
+      const pitch = (w.drinking ? 0.36 : 0) + slopePitch(pose.x, pose.z, pose.yaw, 0.32);
       DUMMY.position.set(pose.x, gy + bounce - (w.drinking ? 0.05 : 0), pose.z);
-      DUMMY.rotation.set(drinkTilt, pose.yaw, 0);
+      DUMMY.rotation.set(pitch, pose.yaw, 0, 'YXZ');
       DUMMY.scale.setScalar(1);
       DUMMY.updateMatrix();
       if (w.species === WildlifeSpecies.Deer && deerCount < 32) {
@@ -804,7 +1004,7 @@ export class LivingEntities3D {
       }
     }
 
-    // 6. Horse-Drawn Ore Carriages (Draft Horse + Timber Wagon + 4 Rotating Spoked Wheels + Ore Cargo!)
+    // 6. Voxel Horse-Drawn Supply & Ore Carriage (Canvas Wagon + Draft Horse + 4 Rotating Voxel Wheels!)
     let cartCount = 0;
     let wheelCount = 0;
     let oreCount = 0;
@@ -819,26 +1019,25 @@ export class LivingEntities3D {
       const cosY = Math.cos(yaw);
       const rightX = cosY;
       const rightZ = -sinY;
+      const wPitch = slopePitch(cx, cz, yaw, 0.55);
 
-      // Wagon chassis
       DUMMY.position.set(cx, gy, cz);
-      DUMMY.rotation.set(0, yaw, 0);
+      DUMMY.rotation.set(wPitch, yaw, 0, 'YXZ');
       DUMMY.scale.setScalar(1);
       DUMMY.updateMatrix();
       this.wagonMesh.setMatrixAt(cartCount, DUMMY.matrix);
 
-      // Trotting chestnut draft horse hitched cleanly ahead of the wagon!
       const hBob = Math.abs(Math.sin(cart.horsePhase)) * 0.06;
       const hx = cx + sinY * 1.52;
       const hz = cz + cosY * 1.52;
       const hy = walkHeightSampler(hx, hz);
+      const hPitch = slopePitch(hx, hz, yaw, 0.44) + Math.sin(cart.horsePhase) * 0.05;
       DUMMY.position.set(hx, hy + hBob, hz);
-      DUMMY.rotation.set(Math.sin(cart.horsePhase) * 0.05, yaw, 0);
+      DUMMY.rotation.set(hPitch, yaw, 0, 'YXZ');
       DUMMY.scale.setScalar(1);
       DUMMY.updateMatrix();
       this.horseMesh.setMatrixAt(cartCount, DUMMY.matrix);
 
-      // 4 Rotating Spoked 3D Wheels
       const wheelOffsets: readonly [number, number][] = [
         [-0.54, 0.38],
         [0.54, 0.38],
@@ -852,47 +1051,66 @@ export class LivingEntities3D {
           gy + 0.27,
           cz + rightZ * wxOff + cosY * wzOff,
         );
-        DUMMY.rotation.set(cart.wheelPhase, yaw, 0);
+        DUMMY.rotation.set(cart.wheelPhase, yaw, 0, 'YXZ');
         DUMMY.scale.setScalar(1);
         DUMMY.updateMatrix();
         this.wheelMesh.setMatrixAt(wheelCount++, DUMMY.matrix);
       }
 
-      // Visible 3D Mined Iron & Stone Ore stacked inside the wagon!
       const piles = Math.min(4, Math.ceil(cart.cargoQty / 3));
       for (let p = 0; p < piles && oreCount < 24; p++) {
         const ox = ((p % 2) - 0.5) * 0.34;
         const oz = (Math.floor(p / 2) - 0.5) * 0.38;
-        DUMMY.position.set(
-          cx + rightX * ox + sinY * oz,
-          gy + 0.54,
-          cz + rightZ * ox + cosY * oz,
-        );
-        DUMMY.rotation.set(p * 0.7, p * 1.2, 0);
+        DUMMY.position.set(cx + rightX * ox + sinY * oz, gy + 0.54, cz + rightZ * ox + cosY * oz);
+        DUMMY.rotation.set(0, yaw + p * 0.4, 0);
         DUMMY.scale.setScalar(1);
         DUMMY.updateMatrix();
         this.cargoOreMesh.setMatrixAt(oreCount, DUMMY.matrix);
-        this.cargoOreMesh.setColorAt(oreCount, COL.setHex(p % 2 === 0 ? 0xa9c0d6 : 0x87857f));
+        this.cargoOreMesh.setColorAt(oreCount, COL.setHex(p % 2 === 0 ? 0xa9c0d6 : 0xb48a54));
         oreCount++;
       }
 
-      // Glowing front wagon torch lantern during expeditions
-      if (cart.state > 0) {
+      if (cart.state > 0 || !snapshot.founded) {
         const lx = cx + sinY * 0.68;
         const lz = cz + cosY * 0.68;
-        pushFire(lx, gy + 0.98, lz, 0.62, cart.id * 5, gy);
+        pushFire(lx, gy + 0.98, lz, 0.56, cart.id * 5, gy);
         if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: lx, y: gy + 1.2, z: lz, color: 0xffa848, intensity: 2.1, distance: 7.5 });
+          dynamicLightsOut.push({ x: lx, y: gy + 1.2, z: lz, color: 0xffa848, intensity: 2.0, distance: 7.5 });
         }
       }
-
       cartCount++;
     }
 
-    // 7. Building Fires (Shrine twin braziers, Smithy hearth, Mine torch, Tribe bonfire, Street Lanterns) & Smoke
+    // 7. Soaring 3D Voxel Crows circling smoothly above Valdecuervo!
+    const crowCount = 10;
+    const flockCenterX = snapshot.founded ? snapshot.settlementX : snapshot.pioneerTargetX;
+    const flockCenterZ = snapshot.founded ? snapshot.settlementY : snapshot.pioneerTargetY;
+    for (let i = 0; i < crowCount; i++) {
+      const orbitR = 7.5 + (i % 4) * 3.4;
+      const speed = 0.24 + (i % 3) * 0.07;
+      const ang = elapsedSec * speed + i * 1.17;
+      const cx = flockCenterX + Math.cos(ang) * orbitR;
+      const cz = flockCenterZ + Math.sin(ang) * orbitR;
+      const cy = 8.4 + (i % 3) * 1.65 + Math.sin(elapsedSec * 1.8 + i) * 0.55;
+      const heading = -ang;
+      const flapScaleY = 0.85 + Math.sin(elapsedSec * 11 + i * 2.1) * 0.35;
+      DUMMY.position.set(cx, cy, cz);
+      DUMMY.rotation.set(0.08, heading, 0.24, 'YXZ');
+      DUMMY.scale.set(1, flapScaleY, 1);
+      DUMMY.updateMatrix();
+      this.crowMesh.setMatrixAt(i, DUMMY.matrix);
+    }
+
+    // 8. Building Fires (Campfire, Shrine, Smithy, Mine, Watchtower, Tavern, Street Lanterns) & Smoke
     for (const b of snapshot.buildings) {
       const gy = heightSampler(b.x, b.y);
-      if (b.kind === BuildingKind.Shrine) {
+      if (b.kind === BuildingKind.TownHall && b.level <= 1) {
+        // Campamento Pionero warm central founding campfire!
+        pushFire(b.x + 0.15, gy + 0.22, b.y + 0.65, 1.02, b.id + 4.1, gy);
+        if (dynamicLightsOut.length < 3) {
+          dynamicLightsOut.push({ x: b.x + 0.15, y: gy + 1.2, z: b.y + 0.65, color: 0xffa642, intensity: 2.5, distance: 10.5 });
+        }
+      } else if (b.kind === BuildingKind.Shrine) {
         pushFire(b.x - 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id, gy);
         pushFire(b.x + 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id + 3.1, gy);
         pushGlowHalo(b.x, gy + 1.48, b.y, 1.55 + nightFactor * 0.7, false);
@@ -917,35 +1135,54 @@ export class LivingEntities3D {
         if (dynamicLightsOut.length < 3) {
           dynamicLightsOut.push({ x: lx, y: gy + 1.62, z: lz, color: 0xffb34d, intensity: 2.3, distance: 9.5 });
         }
+      } else if (b.kind === BuildingKind.Watchtower) {
+        const th = b.level === 1 ? 2.95 : b.level === 2 ? 3.45 : 3.85;
+        pushFire(b.x, gy + th, b.y, 0.68, b.id * 3.3);
+      } else if (b.kind === BuildingKind.Tavern) {
+        pushFire(b.x + 0.76, gy + 1.20, b.y + 1.34, 0.44, b.id * 1.9, gy);
       }
 
-      // Rising 3D Chimney Smoke from occupied Stage-3 Houses & Smithy!
-      if (
-        ((b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0) || b.kind === BuildingKind.Smithy) &&
-        smokeCount + 3 <= 64
-      ) {
+      // Rising Voxel Chimney Smoke from occupied Stage-3 Houses, Smithy, Tavern & Founding Campfire!
+      const emitsSmoke =
+        (b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0) ||
+        b.kind === BuildingKind.Smithy ||
+        b.kind === BuildingKind.Tavern ||
+        (b.kind === BuildingKind.TownHall && b.level <= 1);
+      if (emitsSmoke && smokeCount + 3 <= 64) {
         const cx =
           b.kind === BuildingKind.Smithy
             ? b.x - 0.54
-            : b.level >= 4
-              ? b.x - 0.72
-              : b.level === 3
-                ? b.x + 0.62
-                : b.x + 0.44;
+            : b.kind === BuildingKind.Tavern
+              ? b.x - 0.78
+              : b.kind === BuildingKind.TownHall
+                ? b.x + 0.15
+                : b.level >= 4
+                  ? b.x - 0.72
+                  : b.level === 3
+                    ? b.x + 0.62
+                    : b.x + 0.44;
         const cz =
           b.kind === BuildingKind.Smithy
             ? b.y - 0.34
-            : b.level >= 4
+            : b.kind === BuildingKind.Tavern
               ? b.y - 0.35
-              : b.y - 0.22;
+              : b.kind === BuildingKind.TownHall
+                ? b.y + 0.65
+                : b.level >= 4
+                  ? b.y - 0.35
+                  : b.y - 0.22;
         const cy =
           b.kind === BuildingKind.Smithy
             ? gy + 2.30
-            : b.level >= 4
-              ? gy + 3.75
-              : b.level === 3
-                ? gy + 3.42
-                : gy + 2.25;
+            : b.kind === BuildingKind.Tavern
+              ? gy + 3.60
+              : b.kind === BuildingKind.TownHall
+                ? gy + 0.68
+                : b.level >= 4
+                  ? gy + 3.75
+                  : b.level === 3
+                    ? gy + 3.42
+                    : gy + 2.25;
         const windDriftX = Math.cos(snapshot.windAngle) * (0.28 + snapshot.windSpeed * 0.38);
         const windDriftZ = Math.sin(snapshot.windAngle) * (0.28 + snapshot.windSpeed * 0.38);
         for (let s = 0; s < 3; s++) {
@@ -955,7 +1192,7 @@ export class LivingEntities3D {
             cy + sp * 1.55,
             cz + Math.cos(sp * 4 + b.id) * 0.14 + sp * windDriftZ,
           );
-          DUMMY.rotation.set(sp * 2, sp * 3, 0);
+          DUMMY.rotation.set(0, sp * 2.2, 0);
           DUMMY.scale.setScalar(0.55 + sp * 1.15);
           DUMMY.updateMatrix();
           this.smokeMesh.setMatrixAt(smokeCount++, DUMMY.matrix);
@@ -963,13 +1200,13 @@ export class LivingEntities3D {
       }
     }
 
-    // 8. Dusk & Night Floating Meadow Fireflies
+    // 9. Dusk & Night Floating Meadow Fireflies
     if (nightFactor > 0.25) {
       for (let f = 0; f < 14 && emberCount < 128; f++) {
         const ang = f * 1.9 + elapsedSec * 0.22;
         const rad = 4.5 + (f % 5) * 2.6;
-        const fx = Math.cos(ang) * rad;
-        const fz = Math.sin(ang * 0.85) * rad;
+        const fx = flockCenterX + Math.cos(ang) * rad;
+        const fz = flockCenterZ + Math.sin(ang * 0.85) * rad;
         const fy = walkHeightSampler(fx, fz) + 0.65 + Math.sin(elapsedSec * 2.5 + f) * 0.35;
         DUMMY.position.set(fx, fy, fz);
         DUMMY.rotation.set(0, 0, 0);
@@ -979,7 +1216,7 @@ export class LivingEntities3D {
       }
     }
 
-    // 9. Flying 3D Arrows following real ballistic gravity parabola!
+    // 10. Flying Voxel Arrows under Ballistic Gravity
     let arrowCount = 0;
     for (const proj of snapshot.projectiles) {
       if (arrowCount >= 32) break;
@@ -988,13 +1225,13 @@ export class LivingEntities3D {
       const horizSpeed = Math.max(0.1, Math.hypot(proj.vx, proj.vy));
       const pitch = -Math.atan2(proj.vz, horizSpeed);
       DUMMY.position.set(proj.x, gy + Math.max(0.08, proj.z), proj.y);
-      DUMMY.rotation.set(pitch, yaw, 0);
+      DUMMY.rotation.set(pitch, yaw, 0, 'YXZ');
       DUMMY.scale.setScalar(1.15);
       DUMMY.updateMatrix();
       this.arrowMesh.setMatrixAt(arrowCount++, DUMMY.matrix);
     }
 
-    // 10. Divine Power 3D Shockwave Domes
+    // 11. Divine Power Shockwaves
     for (const fx of snapshot.fxBursts) {
       if (shockCount >= 16) break;
       const dur = Math.max(1, fx.endTick - fx.startTick);
@@ -1012,16 +1249,39 @@ export class LivingEntities3D {
                 ? 0x72c8ff
                 : 0xffe4a0;
 
-      DUMMY.position.set(fx.x, gy + 0.12, fx.y);
+      DUMMY.position.set(fx.x, gy + 0.14, fx.y);
       DUMMY.rotation.set(0, elapsedSec * 1.5, 0);
-      DUMMY.scale.set(r, r * 0.45 * (1 - progress * 0.4), r);
+      DUMMY.scale.set(r, r * 0.35 * (1 - progress * 0.4), r);
       DUMMY.updateMatrix();
       this.shockMesh.setMatrixAt(shockCount, DUMMY.matrix);
       this.shockMesh.setColorAt(shockCount, COL.setHex(fxCol));
       shockCount++;
     }
 
-    // 11. Active Selection Ground Halo Ring
+    // 12. Golden Pioneer Waypoint Beacon (visible ONLY before founding while guiding the 2 couples!)
+    if (!snapshot.founded) {
+      const bx = snapshot.pioneerTargetX;
+      const bz = snapshot.pioneerTargetY;
+      const by = walkHeightSampler(bx, bz);
+      this.pioneerBeaconMesh.visible = true;
+      this.pioneerBeaconMesh.position.set(bx, by + 1.4, bz);
+      this.pioneerBeaconMesh.rotation.y = elapsedSec * 1.6;
+      const pulse = 0.85 + Math.sin(elapsedSec * 4.2) * 0.22;
+      this.pioneerBeaconMesh.scale.set(pulse, 1, pulse);
+      if (haloCount < 16) {
+        const hi = haloCount++;
+        DUMMY.position.set(bx, by + 0.08, bz);
+        DUMMY.rotation.set(-Math.PI * 0.5, 0, elapsedSec * 1.2);
+        DUMMY.scale.setScalar(2.6 + Math.sin(elapsedSec * 3.8) * 0.18);
+        DUMMY.updateMatrix();
+        this.haloMesh.setMatrixAt(hi, DUMMY.matrix);
+        this.haloMesh.setColorAt(hi, COL.setHex(0xffd55c));
+      }
+    } else {
+      this.pioneerBeaconMesh.visible = false;
+    }
+
+    // 13. Active Selection Ground Halo Ring
     if (selection && haloCount < 16) {
       let sx = 0;
       let sz = 0;
@@ -1106,7 +1366,8 @@ export class LivingEntities3D {
     commit(this.torsoMesh, humanCount, true);
     commit(this.headMesh, humanCount, true);
     commit(this.hatMesh, humanCount, true);
-    commit(this.limbMesh, limbCount, true);
+    commit(this.upperLimbMesh, upperLimbCount, true);
+    commit(this.lowerLimbMesh, lowerLimbCount, true);
     commit(this.carryItemMesh, carryCount, true);
     commit(this.toolWeaponMesh, toolCount, true);
     commit(this.bowItemMesh, bowCount, false);
@@ -1122,6 +1383,7 @@ export class LivingEntities3D {
     commit(this.wagonMesh, cartCount, false);
     commit(this.wheelMesh, wheelCount, false);
     commit(this.cargoOreMesh, oreCount, true);
+    commit(this.crowMesh, crowCount, false);
 
     commit(this.flameOuterMesh, flameCount, false);
     commit(this.flameCoreMesh, flameCount, false);

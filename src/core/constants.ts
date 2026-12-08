@@ -320,10 +320,16 @@ export const enum BuildingKind {
   MineEntrance = 10,
   Smithy = 11,
   TorchPost = 12,
+  WheatFarm = 13,
+  Windmill = 14,
+  Well = 15,
+  Watchtower = 16,
+  Tavern = 17,
+  Bridge = 18,
 }
 
 export const BUILDING_LABELS: Record<BuildingKind, string> = {
-  [BuildingKind.TownHall]: 'Casa Consistorial',
+  [BuildingKind.TownHall]: 'Concejo / Campamento',
   [BuildingKind.Granary]: 'Granero Comunal',
   [BuildingKind.LumberYard]: 'Aserradero',
   [BuildingKind.MarketStall]: 'Puesto de Mercado',
@@ -336,7 +342,42 @@ export const BUILDING_LABELS: Record<BuildingKind, string> = {
   [BuildingKind.MineEntrance]: 'Mina de Frontera',
   [BuildingKind.Smithy]: 'Herrería y Armería',
   [BuildingKind.TorchPost]: 'Farol Medieval',
+  [BuildingKind.WheatFarm]: 'Granja de Trigo',
+  [BuildingKind.Windmill]: 'Molino de Viento',
+  [BuildingKind.Well]: 'Pozo de Piedra',
+  [BuildingKind.Watchtower]: 'Torre de Vigía',
+  [BuildingKind.Tavern]: 'Taberna del Cuervo',
+  [BuildingKind.Bridge]: 'Puente Medieval',
 };
+
+export const TOWNHALL_TIERS: readonly {
+  level: number;
+  name: string;
+  wood: number;
+  stone: number;
+  iron: number;
+  coin: number;
+}[] = [
+  { level: 1, name: 'Campamento Pionero', wood: 0, stone: 0, iron: 0, coin: 0 },
+  { level: 2, name: 'Concejo de Madera', wood: 14, stone: 8, iron: 0, coin: 16 },
+  { level: 3, name: 'Casa Consistorial', wood: 16, stone: 16, iron: 4, coin: 34 },
+  { level: 4, name: 'Ciudadela Real', wood: 20, stone: 24, iron: 10, coin: 68 },
+];
+
+export const WATCHTOWER_TIERS: readonly {
+  level: number;
+  name: string;
+  wood: number;
+  stone: number;
+  iron: number;
+  coin: number;
+  range: number;
+  damage: number;
+}[] = [
+  { level: 1, name: 'Torre de Madera', wood: 8, stone: 2, iron: 0, coin: 6, range: 11.5, damage: 22 },
+  { level: 2, name: 'Torreón de Piedra', wood: 6, stone: 10, iron: 2, coin: 14, range: 14.0, damage: 32 },
+  { level: 3, name: 'Atalaya de Hierro y Oro', wood: 4, stone: 12, iron: 6, coin: 28, range: 16.5, damage: 46 },
+];
 
 export const WALL_TIERS: readonly {
   level: number;
@@ -392,8 +433,16 @@ export type ArchitectTool =
   | 'explore'
   | 'found'
   | 'build_house'
+  | 'build_granary'
+  | 'build_lumber'
+  | 'build_farm'
+  | 'build_windmill'
+  | 'build_well'
+  | 'build_tavern'
+  | 'build_bridge'
   | 'build_wall'
   | 'build_gate'
+  | 'build_tower'
   | 'build_lantern'
   | 'build_market'
   | 'build_smithy'

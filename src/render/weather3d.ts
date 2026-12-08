@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { type ArchitectTool } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
-import { sampleTerrainHeight } from './geometryKit.ts';
+import { mergeColoredGeometries, sampleTerrainHeight } from './geometryKit.ts';
 
 const CLOUD_COUNT = 14;
 const RAIN_COUNT_DESKTOP = 300;
@@ -34,14 +34,19 @@ export class WeatherAndPreview3D {
   constructor(isMobile = false) {
     this.maxRain = isMobile ? RAIN_COUNT_MOBILE : RAIN_COUNT_DESKTOP;
     this.cloudMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
       color: 0xffffff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       depthWrite: false,
-      flatShading: true,
     });
-    const cloudGeo = new THREE.DodecahedronGeometry(1.0, 0);
-    cloudGeo.scale(1.8, 0.52, 1.25);
+    // Premium stepped multi-block voxel clouds (Stonehearth / Cube World style!)
+    const cloudGeo = mergeColoredGeometries([
+      { geometry: new THREE.BoxGeometry(2.6, 0.56, 1.5), color: 0xffffff, position: [0, 0, 0] },
+      { geometry: new THREE.BoxGeometry(1.5, 0.52, 1.2), color: 0xf4f8fc, position: [-0.45, 0.36, 0.1] },
+      { geometry: new THREE.BoxGeometry(1.1, 0.44, 0.95), color: 0xffffff, position: [0.65, 0.28, -0.15] },
+      { geometry: new THREE.BoxGeometry(1.9, 0.32, 1.1), color: 0xe2ecf5, position: [0.1, -0.24, 0] },
+    ]);
     this.cloudMesh = new THREE.InstancedMesh(cloudGeo, this.cloudMat, CLOUD_COUNT);
     this.cloudMesh.castShadow = false;
     this.cloudMesh.receiveShadow = false;

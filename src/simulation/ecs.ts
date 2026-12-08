@@ -741,16 +741,25 @@ export class EcsWorld {
     this.rippleStrength[slot] = Math.max(0.2, Math.min(2.0, strength));
   }
 
-  spawnProjectile(x: number, y: number, vx: number, vy: number, kind: number, ttl = 28): void {
+  spawnProjectile(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    kind: number,
+    ttl = 28,
+    startZ = 1.05,
+    startVz = 3.2,
+  ): void {
     for (let i = 0; i < MAX_PROJECTILES; i++) {
       if ((this.projActive[i] ?? 0) === 0) {
         this.projActive[i] = 1;
         this.projX[i] = x;
         this.projY[i] = y;
-        this.projZ[i] = 1.05;
+        this.projZ[i] = startZ;
         this.projVx[i] = vx;
         this.projVy[i] = vy;
-        this.projVz[i] = 3.2;
+        this.projVz[i] = startVz;
         this.projKind[i] = kind;
         this.projTtl[i] = ttl;
         return;

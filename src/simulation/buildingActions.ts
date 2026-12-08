@@ -6,7 +6,9 @@ import {
   PropKind,
   ResourceId,
   type SculptMode,
+  TOWNHALL_TIERS,
   WALL_TIERS,
+  WATCHTOWER_TIERS,
 } from '../core/constants.ts';
 import type { AudioCue } from '../core/types.ts';
 import type { ResourceLedger } from '../economy/ledger.ts';
@@ -51,6 +53,31 @@ export function getPlacementCost(kind: BuildingKind, level = 1): BuildCost {
   }
   if (kind === BuildingKind.TorchPost) {
     return { wood: 2, stone: 1, iron: 0, coin: 0 };
+  }
+  if (kind === BuildingKind.Granary) {
+    return { wood: 8, stone: 4, iron: 0, coin: 6 };
+  }
+  if (kind === BuildingKind.LumberYard) {
+    return { wood: 7, stone: 2, iron: 0, coin: 5 };
+  }
+  if (kind === BuildingKind.WheatFarm) {
+    return { wood: 5, stone: 0, iron: 0, coin: 4 };
+  }
+  if (kind === BuildingKind.Windmill) {
+    return { wood: 10, stone: 6, iron: 1, coin: 12 };
+  }
+  if (kind === BuildingKind.Well) {
+    return { wood: 2, stone: 6, iron: 0, coin: 4 };
+  }
+  if (kind === BuildingKind.Watchtower) {
+    const t = WATCHTOWER_TIERS[Math.max(0, Math.min(WATCHTOWER_TIERS.length - 1, level - 1))]!;
+    return { wood: t.wood, stone: t.stone, iron: t.iron, coin: t.coin };
+  }
+  if (kind === BuildingKind.Tavern) {
+    return { wood: 12, stone: 8, iron: 1, coin: 16 };
+  }
+  if (kind === BuildingKind.Bridge) {
+    return { wood: 6, stone: 4, iron: 0, coin: 4 };
   }
   if (kind === BuildingKind.MarketStall) {
     return { wood: 6, stone: 1, iron: 0, coin: 6 };
@@ -165,8 +192,8 @@ export function placePlayerBuilding(
   audioEvents: AudioCue[],
 ): { ok: boolean; buildingId: number; reason?: string } {
   const { x, y } = snapBuildCoords(kind, worldX, worldY);
-  if (chunks.isWater(x, y, tick)) {
-    return { ok: false, buildingId: -1, reason: 'No se puede construir sobre el río.' };
+  if (kind !== BuildingKind.Bridge && chunks.isWater(x, y, tick)) {
+    return { ok: false, buildingId: -1, reason: 'No se puede construir sobre el río (usa Puente).' };
   }
 
   const overlapId = hasOverlapBuilding(ecs, kind, x, y, -1);
@@ -293,6 +320,38 @@ export function upgradePlayerBuilding(
     ecs.spawnFxBurst(FxBurstKind.WarRally, ecs.bldX[buildingId] ?? 0, ecs.bldY[buildingId] ?? 0, tick, 26);
     audioEvents.push({ kind: 'hammer', intensity: 0.85 });
     ecs.addChronicle(tick, day, `Muralla reforzada a ${nextTier.name} (Nivel ${curLevel + 1}).`, 'positive');
+    return { ok: true, newLevel: curLevel + 1 };
+  }
+
+  if (kind === BuildingKind.TownHall) {
+    if (curLevel >= TOWNHALL_TIERS.length) {
+      return { ok: false, newLevel: curLevel, reason: 'La Ciudadela Real ya está al máximo nivel.' };
+    }
+    const nextTier = TOWNHALL_TIERS[curLevel]!;
+    if (!spendClosedLoopCost(ledger, nextTier, tick, `Mejora: ${nextTier.name}`)) {
+      return { ok: false, newLevel: curLevel, reason: 'Faltan materiales o monedas para ampliar el concejo.' };
+    }
+    ecs.bldStage[buildingId] = 3;
+    ecs.bldProgress[buildingId] = 100;
+    ecs.bldLevel[buildingId] = curLevel + 1;
+    ecs.spawnFxBurst(FxBurstKind.DawnHeal, ecs.bldX[buildingId] ?? 0, ecs.bldY[buildingId] ?? 0, tick, 34);
+    audioEvents.push({ kind: 'bell', intensity: 0.9 });
+    ecs.addChronicle(tick, day, `El corazón del pueblo asciende a ${nextTier.name} (Nivel ${curLevel + 1}).`, 'positive');
+    return { ok: true, newLevel: curLevel + 1 };
+  }
+
+  if (kind === BuildingKind.Watchtower) {
+    if (curLevel >= WATCHTOWER_TIERS.length) {
+      return { ok: false, newLevel: curLevel, reason: 'La atalaya ya está al máximo nivel.' };
+    }
+    const nextTier = WATCHTOWER_TIERS[curLevel]!;
+    if (!spendClosedLoopCost(ledger, nextTier, tick, `Mejora: ${nextTier.name}`)) {
+      return { ok: false, newLevel: curLevel, reason: 'Faltan recursos para reforzar la torre.' };
+    }
+    ecs.bldLevel[buildingId] = curLevel + 1;
+    ecs.spawnFxBurst(FxBurstKind.WarRally, ecs.bldX[buildingId] ?? 0, ecs.bldY[buildingId] ?? 0, tick, 28);
+    audioEvents.push({ kind: 'hammer', intensity: 0.85 });
+    ecs.addChronicle(tick, day, `Torre fortificada a ${nextTier.name} (Nivel ${curLevel + 1}).`, 'positive');
     return { ok: true, newLevel: curLevel + 1 };
   }
 
@@ -432,6 +491,7 @@ export function foundVillageAt(
   worldY: number,
   prevX: number,
   prevY: number,
+  wasFounded: boolean,
   tick: number,
   day: number,
   audioEvents: AudioCue[],
@@ -444,37 +504,95 @@ export function foundVillageAt(
 
   const dx = nx - prevX;
   const dy = ny - prevY;
-  if (Math.hypot(dx, dy) < 2) {
+  if (wasFounded && Math.hypot(dx, dy) < 2) {
     return { ok: false, nextX: prevX, nextY: prevY };
   }
 
-  // Smoothly flatten a fertile 8-tile plateau at the new founding site
+  // Smoothly flatten a fertile clearing at the chosen founding site
+  const flatRadius = wasFounded ? 8.2 : 6.4;
   const targetH = Math.max(0.14, computeBaseTerrainHeight(seed, nx, ny) + ecs.getTerrainEdit(nx, ny));
   for (let oy = -8; oy <= 8; oy++) {
     for (let ox = -8; ox <= 8; ox++) {
       const dist = Math.hypot(ox, oy);
-      if (dist > 8.2) continue;
-      const w = dist < 5.5 ? 1 : 0.5 * (1 + Math.cos(((dist - 5.5) / 2.7) * Math.PI));
+      if (dist > flatRadius) continue;
+      const inner = flatRadius * 0.66;
+      const w = dist < inner ? 1 : 0.5 * (1 + Math.cos(((dist - inner) / (flatRadius - inner)) * Math.PI));
       const tx = nx + ox;
       const ty = ny + oy;
       const baseH = computeBaseTerrainHeight(seed, tx, ty);
       const curH = baseH + ecs.getTerrainEdit(tx, ty);
       const nextH = curH + (targetH - curH) * w;
       ecs.setTerrainEdit(tx, ty, nextH - baseH);
-      if (dist < 6.5) {
+      if (dist < flatRadius * 0.78) {
         chunks.clearPropAt(tx, ty, tick);
       }
     }
   }
 
-  // Relocate settlement buildings (except mines and rival tribe camps) onto the founded site
+  if (!wasFounded) {
+    // True Start-From-Zero Founding: plant ONLY the Level-1 Founding Campfire & Command Tent!
+    // Everything else (houses, farms, walls, towers, taverns, markets) is built from scratch by the player!
+    ecs.spawnBuilding({
+      kind: BuildingKind.TownHall,
+      x: nx + 0.5,
+      y: ny - 0.5,
+      stage: 3,
+      level: 1,
+      ownerId: 0,
+      insidePerimeter: true,
+      variant: 0,
+    });
+
+    // Gather the 2 Founding Couples, Dog, Cat & Horse Wagon neatly around their newly lit campfire
+    const campRing: readonly [number, number][] = [
+      [-1.5, 1.3],
+      [-0.5, 1.7],
+      [1.4, 1.2],
+      [1.8, 0.2],
+    ];
+    for (let c = 0; c < ecs.citizenCount; c++) {
+      if ((ecs.citizenActive[c] ?? 0) === 0) continue;
+      const off = campRing[c % campRing.length] ?? [1.5, 1.5];
+      ecs.citizenX[c] = nx + off[0];
+      ecs.citizenY[c] = ny + off[1];
+      ecs.citizenTargetX[c] = nx + off[0];
+      ecs.citizenTargetY[c] = ny + off[1];
+    }
+    for (let p = 0; p < ecs.petCount; p++) {
+      if ((ecs.petActive[p] ?? 0) === 0) continue;
+      ecs.petX[p] = nx + (p === 0 ? -2.1 : 2.1);
+      ecs.petY[p] = ny + 1.5;
+      ecs.petTargetX[p] = ecs.petX[p]!;
+      ecs.petTargetY[p] = ecs.petY[p]!;
+    }
+    for (let k = 0; k < ecs.carriageCount; k++) {
+      if ((ecs.cartActive[k] ?? 0) === 1) {
+        ecs.cartX[k] = nx - 2.6;
+        ecs.cartY[k] = ny - 1.6;
+        ecs.cartTargetX[k] = nx - 2.6;
+        ecs.cartTargetY[k] = ny - 1.6;
+      }
+    }
+
+    ecs.spawnFxBurst(FxBurstKind.DawnHeal, nx, ny, tick, 42);
+    audioEvents.push({ kind: 'bell', intensity: 0.95 });
+    ecs.addChronicle(
+      tick,
+      day,
+      `Las dos parejas encienden el Campamento Pionero y fundan Valdecuervo en (${nx}, ${ny}).`,
+      'positive',
+    );
+    return { ok: true, nextX: nx, nextY: ny };
+  }
+
+  // Relocate existing founded settlement buildings (except mines and rival tribe camps) onto the new site
   for (let b = 0; b < ecs.buildingCount; b++) {
     if ((ecs.bldActive[b] ?? 0) === 0) continue;
     const k = (ecs.bldKind[b] ?? 0) as BuildingKind;
     if (k === BuildingKind.MineEntrance || k === BuildingKind.TribeTent || k === BuildingKind.TribeFire) continue;
     const bx = (ecs.bldX[b] ?? 0) + dx;
     const by = (ecs.bldY[b] ?? 0) + dy;
-    if (!chunks.isWater(bx, by, tick)) {
+    if (!chunks.isWater(bx, by, tick) || k === BuildingKind.Bridge) {
       ecs.bldX[b] = k === BuildingKind.Palisade || k === BuildingKind.Gate ? Math.round(bx) : bx;
       ecs.bldY[b] = k === BuildingKind.Palisade || k === BuildingKind.Gate ? Math.round(by) : by;
     }
@@ -506,6 +624,6 @@ export function foundVillageAt(
 
   ecs.spawnFxBurst(FxBurstKind.DawnHeal, nx, ny, tick, 38);
   audioEvents.push({ kind: 'bell', intensity: 0.95 });
-  ecs.addChronicle(tick, day, `Nueva aldea fundada en la meseta (${nx}, ${ny}).`, 'positive');
+  ecs.addChronicle(tick, day, `Aldea trasladada a la nueva meseta (${nx}, ${ny}).`, 'positive');
   return { ok: true, nextX: nx, nextY: ny };
 }

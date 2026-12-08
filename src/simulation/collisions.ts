@@ -10,14 +10,12 @@ import type { EcsWorld } from './ecs.ts';
 export function getBuildingCollisionRadius(kind: BuildingKind, level: number, isFriendly: boolean): number {
   switch (kind) {
     case BuildingKind.TownHall:
-      return 1.38;
+      return level <= 1 ? 0.85 : 1.38;
     case BuildingKind.House:
       return 0.84 + Math.max(0, level - 1) * 0.14;
     case BuildingKind.Palisade:
       return 0.50;
     case BuildingKind.Gate:
-      // Friendly villagers, pets & horse carriages pass smoothly through Gates;
-      // hostile raiders and wolves are blocked by fortified Gates!
       return isFriendly ? 0 : 0.58;
     case BuildingKind.Shrine:
       return 1.12;
@@ -37,6 +35,18 @@ export function getBuildingCollisionRadius(kind: BuildingKind, level: number, is
       return 0.44;
     case BuildingKind.TorchPost:
       return 0.24;
+    case BuildingKind.WheatFarm:
+      return 0; // Walkable golden wheat crop field
+    case BuildingKind.Windmill:
+      return 1.04;
+    case BuildingKind.Well:
+      return 0.58;
+    case BuildingKind.Watchtower:
+      return 0.78;
+    case BuildingKind.Tavern:
+      return 1.20;
+    case BuildingKind.Bridge:
+      return 0; // Walkable river bridge
     default:
       return 0.6;
   }

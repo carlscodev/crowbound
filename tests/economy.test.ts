@@ -53,7 +53,7 @@ describe('Closed-Loop Double-Entry Economy & Housing Pre-Check', () => {
   }, 15_000);
 
   it('verifies house resources BEFORE consuming materials when stocks are insufficient', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     // Drain treasury & market wood below HOUSE_COST_WOOD
     const tw = sim.ledger.getBalance('TOWN_TREASURY', ResourceId.Madera);
     const mw = sim.ledger.getBalance('MARKET_STALL', ResourceId.Madera);

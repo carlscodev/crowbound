@@ -120,7 +120,10 @@ export function mergeColoredGeometries(parts: readonly ColoredPart[]): THREE.Buf
       normals[i3 + 1] = normAttr.getY(i);
       normals[i3 + 2] = normAttr.getZ(i);
 
-      const yShade = 0.92 + Math.min(0.14, Math.max(-0.08, posAttr.getY(i) * 0.08));
+      const py = posAttr.getY(i);
+      const contactAo = 0.78 + 0.22 * Math.min(1, Math.max(0, py / 0.42));
+      const topLift = Math.min(0.14, Math.max(0, py * 0.045));
+      const yShade = contactAo + topLift;
       colors[i3] = Math.min(1, item.color.r * yShade);
       colors[i3 + 1] = Math.min(1, item.color.g * yShade);
       colors[i3 + 2] = Math.min(1, item.color.b * yShade);

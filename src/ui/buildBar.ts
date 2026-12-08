@@ -10,39 +10,68 @@ export interface BuildBarCallbacks {
   onSelectTool: (tool: ArchitectTool) => void;
   onSelectWallLevel: (level: number) => void;
   onCycleWeather: () => void;
+  onFoundHere: () => void;
   onClose: () => void;
 }
 
-const TOOL_BUTTONS: readonly { id: ArchitectTool; label: string; group: string; hint: string }[] = [
-  { id: 'explore', label: 'Explorar', group: 'modo', hint: 'Toca aldeanos, edificios o el río.' },
-  { id: 'found', label: 'Fundar', group: 'modo', hint: 'Toca tierra firme para fundar y aplanar tu aldea ahí.' },
-  { id: 'build_house', label: 'Casa', group: 'obra', hint: 'Toca el terreno para construir una Vivienda (8 Ma, 3 Pi, 4 Mo).' },
-  { id: 'build_wall', label: 'Muralla', group: 'obra', hint: 'Toca casillas contiguas para levantar murallas conectadas sin huecos.' },
-  { id: 'build_gate', label: 'Puerta', group: 'obra', hint: 'Toca una casilla para colocar Puerta Fortificada (permite paso aliado).' },
-  { id: 'build_lantern', label: 'Farol', group: 'obra', hint: 'Coloca un Farol Medieval con fuego real y luz cálida (2 Ma, 1 Pi).' },
-  { id: 'build_market', label: 'Puesto', group: 'obra', hint: 'Coloca un Puesto de Mercado (6 Ma, 1 Pi, 6 Mo).' },
-  { id: 'build_smithy', label: 'Herrería', group: 'obra', hint: 'Coloca una Herrería y Armería (6 Ma, 6 Pi, 2 Hi, 12 Mo).' },
-  { id: 'build_shrine', label: 'Santuario', group: 'obra', hint: 'Coloca un Santuario del Valle (4 Ma, 10 Pi, 14 Mo).' },
-  { id: 'sculpt_flatten', label: 'Aplanar', group: 'terreno', hint: 'Toca el suelo para aplanar una meseta uniforme.' },
-  { id: 'sculpt_raise', label: 'Montaña', group: 'terreno', hint: 'Toca repetidamente para elevar colinas y picos nevados.' },
-  { id: 'sculpt_lower', label: 'Cavar', group: 'terreno', hint: 'Toca para cavar valles o fosos hasta el nivel del agua.' },
-  { id: 'move', label: 'Mover', group: 'gest', hint: 'Toca primero el edificio a mover y luego el nuevo emplazamiento.' },
-  { id: 'upgrade', label: 'Mejorar', group: 'gest', hint: 'Toca una Casa (N1-N4) o Muralla/Puerta (N1-N6) para mejorarla.' },
-  { id: 'demolish', label: 'Demoler', group: 'gest', hint: 'Toca cualquier edificio, muralla, árbol o roca para quitarlo.' },
+type BuildCategory = 'aldea' | 'produccion' | 'defensa' | 'terreno' | 'gestion';
+
+const CATEGORIES: readonly { id: BuildCategory; label: string }[] = [
+  { id: 'aldea', label: 'Aldea' },
+  { id: 'produccion', label: 'Producción' },
+  { id: 'defensa', label: 'Defensa' },
+  { id: 'terreno', label: 'Terreno' },
+  { id: 'gestion', label: 'Gestión' },
+];
+
+const TOOL_BUTTONS: readonly { id: ArchitectTool; label: string; cat: BuildCategory; hint: string }[] = [
+  // Aldea
+  { id: 'build_house', label: 'Casa', cat: 'aldea', hint: 'Vivienda mejorable N1-N4 (8 Ma, 3 Pi, 4 Mo). Aumenta nacimientos y colonos.' },
+  { id: 'build_well', label: 'Pozo', cat: 'aldea', hint: 'Pozo de Piedra (2 Ma, 6 Pi, 4 Mo). Mejora salud, calidez y ánimo cercano.' },
+  { id: 'build_tavern', label: 'Taberna', cat: 'aldea', hint: 'Taberna del Cuervo (12 Ma, 8 Pi, 1 Hi, 16 Mo). Descanso, alegría y atrae nuevos colonos.' },
+  { id: 'build_lantern', label: 'Farol', cat: 'aldea', hint: 'Farol Medieval (2 Ma, 1 Pi). Fuego voxel vivo y luz nocturna en las calles.' },
+  { id: 'build_shrine', label: 'Santuario', cat: 'aldea', hint: 'Santuario del Valle (4 Ma, 10 Pi, 14 Mo). Genera Fe para los Elegidos.' },
+  { id: 'build_bridge', label: 'Puente', cat: 'aldea', hint: 'Puente Medieval (6 Ma, 4 Pi, 4 Mo). Colócalo SOBRE el río para cruzar a la otra orilla.' },
+  // Producción
+  { id: 'build_farm', label: 'Granja', cat: 'produccion', hint: 'Granja de Trigo (5 Ma, 4 Mo). Cosecha trigo y comida automáticamente.' },
+  { id: 'build_windmill', label: 'Molino', cat: 'produccion', hint: 'Molino de Viento (10 Ma, 6 Pi, 1 Hi, 12 Mo). Duplica la cosecha de granjas cercanas.' },
+  { id: 'build_granary', label: 'Granero', cat: 'produccion', hint: 'Granero Comunal (8 Ma, 4 Pi, 6 Mo). Reserva de víveres y trigo.' },
+  { id: 'build_lumber', label: 'Aserradero', cat: 'produccion', hint: 'Aserradero (7 Ma, 2 Pi, 5 Mo). Acopio y taller de madera.' },
+  { id: 'build_market', label: 'Mercado', cat: 'produccion', hint: 'Puesto de Mercado (6 Ma, 1 Pi, 6 Mo). Activa comercio y atrae viajeros.' },
+  { id: 'build_smithy', label: 'Herrería', cat: 'produccion', hint: 'Herrería y Armería (6 Ma, 6 Pi, 2 Hi, 12 Mo). Forja armas y herramientas.' },
+  // Defensa
+  { id: 'build_wall', label: 'Muralla', cat: 'defensa', hint: 'Toca casillas contiguas para unir murallas conectadas sin huecos (N1-N6).' },
+  { id: 'build_gate', label: 'Puerta', cat: 'defensa', hint: 'Puerta Fortificada (N1-N6). Permite paso aliado y frena saqueadores.' },
+  { id: 'build_tower', label: 'Torre Vigía', cat: 'defensa', hint: 'Torre de Vigía N1-N3 (8 Ma, 2 Pi, 6 Mo). Dispara flechas a lobos y saqueadores.' },
+  // Terreno
+  { id: 'sculpt_flatten', label: 'Aplanar', cat: 'terreno', hint: 'Toca el suelo para aplanar una meseta uniforme lista para edificar.' },
+  { id: 'sculpt_raise', label: 'Montaña', cat: 'terreno', hint: 'Toca repetidamente para elevar colinas voxel y picos nevados.' },
+  { id: 'sculpt_lower', label: 'Cavar', cat: 'terreno', hint: 'Toca para cavar valles o fosos hasta el nivel del agua.' },
+  // Gestión
+  { id: 'explore', label: 'Explorar', cat: 'gestion', hint: 'Toca aldeanos, edificios o el río.' },
+  { id: 'upgrade', label: 'Mejorar', cat: 'gestion', hint: 'Toca Campamento/Concejo (N1-N4), Casa (N1-N4), Torre (N1-N3) o Muralla (N1-N6).' },
+  { id: 'move', label: 'Mover', cat: 'gestion', hint: 'Toca primero el edificio a mover y luego su nuevo emplazamiento.' },
+  { id: 'demolish', label: 'Demoler', cat: 'gestion', hint: 'Demuele edificios, murallas, árboles o rocas recuperando materiales.' },
+  { id: 'found', label: 'Trasladar', cat: 'gestion', hint: 'Traslada tu aldea a una nueva meseta.' },
 ];
 
 /**
- * Sleek transient native-mobile Architect Dock for Building, 6-Tier Connected Walls,
- * Terrain Sculpting (Flatten / Mountain / Dig), Village Founding, Moving, Upgrading & Demolishing.
+ * Sleek native-mobile Pioneer Founding Bar (start from 0 with 2 couples!)
+ * + 5-Category Architect Studio Dock for building an entire living medieval voxel kingdom!
  */
 export class BuildBar {
+  private readonly pioneerBannerEl: HTMLDivElement;
+  private readonly pioneerSubEl: HTMLDivElement;
   private readonly rootEl: HTMLDivElement;
   private readonly hintEl: HTMLDivElement;
   private readonly wallRowEl: HTMLDivElement;
+  private readonly stripEl: HTMLDivElement;
   private readonly weatherBtn: HTMLButtonElement;
   private readonly callbacks: BuildBarCallbacks;
 
   private open = false;
+  private founded = false;
+  private activeCat: BuildCategory = 'aldea';
   private activeTool: ArchitectTool = 'explore';
   private wallLevel = 1;
   private movingBuildingLabel = '';
@@ -50,13 +79,49 @@ export class BuildBar {
   constructor(mount: HTMLElement, callbacks: BuildBarCallbacks) {
     this.callbacks = callbacks;
 
+    // 1. Pre-Founding Pioneer Expedition Floating Banner (hidden automatically once founded!)
+    this.pioneerBannerEl = document.createElement('div');
+    this.pioneerBannerEl.className = 'pioneer-banner is-visible';
+    this.pioneerBannerEl.innerHTML = `
+      <div class="pioneer-banner-copy">
+        <div class="pioneer-title">Expedición Pionera · 2 Parejas</div>
+        <div class="pioneer-sub" data-k="psub">Toca cualquier terreno para guiar a Mateo, Clara, Rodrigo e Inés.</div>
+      </div>
+      <div class="pioneer-actions">
+        <button type="button" class="pioneer-btn-sec" data-pact="flatten">Aplanar</button>
+        <button type="button" class="pioneer-btn-main" data-pact="found">Fundar Aldea Aquí</button>
+      </div>
+    `;
+    mount.appendChild(this.pioneerBannerEl);
+    this.pioneerSubEl = this.pioneerBannerEl.querySelector('[data-k="psub"]') as HTMLDivElement;
+
+    this.pioneerBannerEl.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-pact]');
+      if (!btn) return;
+      if (btn.dataset.pact === 'found') {
+        this.callbacks.onFoundHere();
+      } else if (btn.dataset.pact === 'flatten') {
+        if (this.activeTool === 'sculpt_flatten') {
+          this.setTool('explore');
+          this.callbacks.onSelectTool('explore');
+          btn.classList.remove('is-active');
+          this.pioneerSubEl.textContent = 'Toca cualquier terreno para guiar a Mateo, Clara, Rodrigo e Inés.';
+        } else {
+          this.setTool('sculpt_flatten');
+          this.callbacks.onSelectTool('sculpt_flatten');
+          btn.classList.add('is-active');
+          this.pioneerSubEl.textContent = 'Modo Aplanar activo: toca el suelo para nivelar tu valle antes de fundar.';
+        }
+      }
+    });
+
+    // 2. Categorized Architect Studio Dock
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'build-dock';
     this.rootEl.setAttribute('aria-label', 'Herramientas de Arquitectura y Terreno');
 
-    const toolsHtml = TOOL_BUTTONS.map(
-      (t) =>
-        `<button type="button" class="build-chip ${t.id === 'explore' ? 'is-active' : ''}" data-tool="${t.id}">${t.label}</button>`,
+    const catsHtml = CATEGORIES.map(
+      (c) => `<button type="button" class="build-cat-tab ${c.id === 'aldea' ? 'is-active' : ''}" data-cat="${c.id}">${c.label}</button>`,
     ).join('');
 
     const wallTiersHtml = WALL_TIERS.map(
@@ -66,30 +131,36 @@ export class BuildBar {
 
     this.rootEl.innerHTML = `
       <div class="build-dock-top">
-        <div class="build-hint" data-k="hint">Toca aldeanos, edificios o el río.</div>
+        <div class="build-cat-row">${catsHtml}</div>
         <div class="build-top-actions">
           <button type="button" class="build-mini-btn" data-act="weather" title="Alternar clima">Clima</button>
           <button type="button" class="build-mini-btn" data-act="close" aria-label="Cerrar arquitectura">Cerrar</button>
         </div>
       </div>
+      <div class="build-hint" data-k="hint">Selecciona una obra o herramienta.</div>
       <div class="wall-tier-row" data-k="wallRow" hidden>${wallTiersHtml}</div>
-      <div class="build-chip-strip" data-k="strip">${toolsHtml}</div>
+      <div class="build-chip-strip" data-k="strip"></div>
     `;
 
     mount.appendChild(this.rootEl);
 
     this.hintEl = this.rootEl.querySelector('[data-k="hint"]') as HTMLDivElement;
     this.wallRowEl = this.rootEl.querySelector('[data-k="wallRow"]') as HTMLDivElement;
+    this.stripEl = this.rootEl.querySelector('[data-k="strip"]') as HTMLDivElement;
     this.weatherBtn = this.rootEl.querySelector('[data-act="weather"]') as HTMLButtonElement;
 
+    this.renderCategoryChips();
+
     this.rootEl.addEventListener('click', (ev) => {
-      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-tool], [data-wlevel], [data-act]');
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-cat], [data-tool], [data-wlevel], [data-act]');
       if (!target) return;
       if (target.dataset.act === 'close') {
         this.close();
         this.callbacks.onClose();
       } else if (target.dataset.act === 'weather') {
         this.callbacks.onCycleWeather();
+      } else if (target.dataset.cat) {
+        this.setCategory(target.dataset.cat as BuildCategory);
       } else if (target.dataset.tool) {
         this.setTool(target.dataset.tool as ArchitectTool);
         this.callbacks.onSelectTool(this.activeTool);
@@ -98,6 +169,24 @@ export class BuildBar {
         this.callbacks.onSelectWallLevel(this.wallLevel);
       }
     });
+  }
+
+  private setCategory(cat: BuildCategory): void {
+    this.activeCat = cat;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.cat === cat);
+    });
+    this.renderCategoryChips();
+  }
+
+  private renderCategoryChips(): void {
+    const items = TOOL_BUTTONS.filter((t) => t.cat === this.activeCat);
+    this.stripEl.innerHTML = items
+      .map(
+        (t) =>
+          `<button type="button" class="build-chip ${t.id === this.activeTool ? 'is-active' : ''}" data-tool="${t.id}">${t.label}</button>`,
+      )
+      .join('');
   }
 
   isOpen(): boolean {
@@ -125,6 +214,8 @@ export class BuildBar {
   openWithTool(tool: ArchitectTool): void {
     this.open = true;
     this.rootEl.classList.add('is-open');
+    const found = TOOL_BUTTONS.find((t) => t.id === tool);
+    if (found) this.setCategory(found.cat);
     this.setTool(tool);
   }
 
@@ -143,7 +234,7 @@ export class BuildBar {
   setTool(tool: ArchitectTool): void {
     this.activeTool = tool;
     if (tool !== 'move') this.movingBuildingLabel = '';
-    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
+    this.stripEl.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.tool === tool);
     });
     const showWallTiers = tool === 'build_wall' || tool === 'build_gate';
@@ -159,13 +250,22 @@ export class BuildBar {
     this.refreshHint();
   }
 
-  updateWeather(snapshot: WorldSnapshot): void {
+  updateSnapshot(snapshot: WorldSnapshot): void {
     const label = WEATHER_LABELS[snapshot.weather] ?? 'Despejado';
     this.weatherBtn.textContent = label;
     this.weatherBtn.classList.toggle(
       'is-active',
       snapshot.weather === WeatherKind.Rain || snapshot.weather === WeatherKind.Storm,
     );
+
+    if (snapshot.founded !== this.founded) {
+      this.founded = snapshot.founded;
+      this.pioneerBannerEl.classList.toggle('is-visible', !this.founded);
+      if (this.founded) {
+        const flatBtn = this.pioneerBannerEl.querySelector('[data-pact="flatten"]');
+        flatBtn?.classList.remove('is-active');
+      }
+    }
   }
 
   private refreshHint(): void {
@@ -181,11 +281,11 @@ export class BuildBar {
         if (tier.stone > 0) parts.push(`${tier.stone} Pi`);
         if (tier.iron > 0) parts.push(`${tier.iron} Hi`);
         if (tier.coin > 0) parts.push(`${tier.coin} Mo`);
-        this.hintEl.textContent = `${tier.name} (${parts.join(', ') || 'Gratis'}): toca casillas para unir muralla.`;
+        this.hintEl.textContent = `${tier.name} (${parts.join(', ')}): toca casillas para unir muralla.`;
         return;
       }
     }
     const found = TOOL_BUTTONS.find((t) => t.id === this.activeTool);
-    this.hintEl.textContent = found ? found.hint : '';
+    this.hintEl.textContent = found?.hint ?? 'Selecciona una obra o herramienta.';
   }
 }

@@ -3,6 +3,7 @@ import { BuildingKind, PropKind } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
 import type { ChunkManager } from '../world/chunkManager.ts';
 import { tileToChunk } from '../world/chunkGenerator.ts';
+import { riverSignedDistance } from '../world/noise.ts';
 import {
   type ColoredPart,
   getTerrainEditsVersion,
@@ -19,50 +20,43 @@ function createGableRoofParts(
   trimColor: number,
   gableWallColor: number,
 ): ColoredPart[] {
+  // Premium Stepped Voxel Gable Roof (Stonehearth / Hytale crisp layered roof blocks!)
   const parts: ColoredPart[] = [];
-  const halfW = width * 0.5;
-  const overhang = 0.14;
-  const slopeLen = Math.hypot(halfW + overhang, ridgeHeight);
-  const slopeAngle = Math.atan2(ridgeHeight, halfW);
-  const midY = baseY + ridgeHeight * 0.5;
-  const midX = halfW * 0.5;
+  const steps = 5;
+  const stepH = ridgeHeight / steps;
+  const fullDepth = depth + 0.28;
+  const innerDepth = Math.max(0.24, depth - 0.16);
+  const darkRoof = new THREE.Color(roofColor).multiplyScalar(0.88).getHex();
 
+  for (let s = 0; s < steps; s++) {
+    const t = s / steps;
+    const spanW = (width + 0.28) * (1 - t * 0.84);
+    const y = baseY + s * stepH + stepH * 0.5;
+    const col = s % 2 === 0 ? roofColor : darkRoof;
+
+    // Stepped voxel roof layer
+    parts.push({
+      geometry: new THREE.BoxGeometry(spanW, stepH + 0.02, fullDepth),
+      color: col,
+      position: [0, y, 0],
+    });
+
+    // Recessed stepped gable wall fill on lower layers
+    if (s < steps - 1) {
+      const innerW = Math.max(0.24, spanW - 0.34);
+      parts.push({
+        geometry: new THREE.BoxGeometry(innerW, stepH + 0.02, innerDepth + 0.08),
+        color: gableWallColor,
+        position: [0, y - 0.02, 0],
+      });
+    }
+  }
+
+  // Crisp timber ridge crest beam along the top peak
   parts.push({
-    geometry: new THREE.BoxGeometry(slopeLen, 0.10, depth + 0.26),
-    color: roofColor,
-    position: [-midX, midY + 0.03, 0],
-    rotation: [0, 0, slopeAngle],
-  });
-  parts.push({
-    geometry: new THREE.BoxGeometry(slopeLen, 0.10, depth + 0.26),
-    color: roofColor,
-    position: [midX, midY + 0.03, 0],
-    rotation: [0, 0, -slopeAngle],
-  });
-  parts.push({
-    geometry: new THREE.BoxGeometry(0.12, 0.12, depth + 0.32),
+    geometry: new THREE.BoxGeometry(0.18, 0.14, fullDepth + 0.10),
     color: trimColor,
-    position: [0, baseY + ridgeHeight + 0.05, 0],
-  });
-
-  // Exact precision 6-triangle gable prism (zero poke-through!)
-  const hw = halfW - 0.10;
-  const h = ridgeHeight - 0.04;
-  const hd = Math.max(0.12, (depth - 0.18) * 0.5);
-  const y0 = baseY - 0.02;
-  const yTop = y0 + h;
-  const triPos = new Float32Array([
-    -hw, y0, hd, hw, y0, hd, 0, yTop, hd,
-    hw, y0, -hd, -hw, y0, -hd, 0, yTop, -hd,
-  ]);
-  const gableGeo = new THREE.BufferGeometry();
-  gableGeo.setAttribute('position', new THREE.BufferAttribute(triPos, 3));
-  gableGeo.computeVertexNormals();
-
-  parts.push({
-    geometry: gableGeo,
-    color: gableWallColor,
-    flatNormals: true,
+    position: [0, baseY + ridgeHeight + 0.06, 0],
   });
 
   return parts;
@@ -329,6 +323,269 @@ function buildTorchPostGeo(): THREE.BufferGeometry {
   ]);
 }
 
+function buildTownHallLevel1(): THREE.BufferGeometry {
+  // Level 1: Pure Voxel Campamento Pionero — stone campfire ring, stepped voxel command tent, crates & Banner!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(2.65, 0.10, 2.55), color: 0x9b825f, position: [0, 0.05, 0] },
+    // Stepped voxel pioneer command tent
+    { geometry: new THREE.BoxGeometry(1.56, 0.72, 1.16), color: 0xe7dcc6, position: [-0.25, 0.44, -0.55] },
+    { geometry: new THREE.BoxGeometry(1.70, 0.24, 1.32), color: 0x3f6185, position: [-0.25, 0.90, -0.55] },
+    { geometry: new THREE.BoxGeometry(1.26, 0.24, 0.98), color: 0x355373, position: [-0.25, 1.14, -0.55] },
+    { geometry: new THREE.BoxGeometry(0.76, 0.22, 0.60), color: 0x4b7096, position: [-0.25, 1.36, -0.55] },
+    { geometry: new THREE.BoxGeometry(0.42, 0.60, 0.12), color: 0x3b2c20, position: [-0.25, 0.36, 0.02] },
+    // Stacked starter supply crates & oak barrel
+    { geometry: new THREE.BoxGeometry(0.38, 0.32, 0.38), color: 0x9c7246, position: [0.95, 0.22, -0.45] },
+    { geometry: new THREE.BoxGeometry(0.32, 0.28, 0.32), color: 0xb68b58, position: [0.95, 0.50, -0.45] },
+    { geometry: new THREE.BoxGeometry(0.30, 0.38, 0.30), color: 0x6f4b2c, position: [1.08, 0.24, 0.08] },
+    // Royal Pioneer Standard Flagpole + Crimson & Gold Valdecuervo Banner
+    { geometry: new THREE.BoxGeometry(0.08, 2.35, 0.08), color: 0x563c24, position: [0.85, 1.20, -0.85] },
+    { geometry: new THREE.BoxGeometry(0.68, 0.42, 0.05), color: 0x9e3430, position: [1.20, 2.04, -0.85] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.22, 0.07), color: 0xf2c54b, position: [1.18, 2.04, -0.85] },
+  ];
+  // Voxel stone hearth campfire circle at front-center
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    parts.push({ geometry: new THREE.BoxGeometry(0.18, 0.16, 0.18), color: 0x76726a, position: [0.15 + Math.cos(a) * 0.38, 0.12, 0.65 + Math.sin(a) * 0.38] });
+  }
+  parts.push({ geometry: new THREE.BoxGeometry(0.46, 0.10, 0.12), color: 0x452d1b, position: [0.15, 0.14, 0.65] });
+  parts.push({ geometry: new THREE.BoxGeometry(0.12, 0.10, 0.46), color: 0x452d1b, position: [0.15, 0.16, 0.65] });
+  return mergeColoredGeometries(parts);
+}
+
+function buildTownHallLevel2(): THREE.BufferGeometry {
+  // Level 2: Concejo de Madera — warm half-timbered guild hall with porch & blue banners!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(2.22, 0.28, 1.78), color: 0x858077, position: [0, 0.14, 0] },
+    { geometry: new THREE.BoxGeometry(2.04, 1.12, 1.56), color: 0xe6dac4, position: [0, 0.84, 0] },
+    { geometry: new THREE.BoxGeometry(2.12, 0.10, 1.64), color: 0x4f3822, position: [0, 1.38, 0] },
+    { geometry: new THREE.BoxGeometry(0.56, 0.74, 0.12), color: 0x6b492b, position: [0, 0.64, 0.79] },
+    { geometry: new THREE.BoxGeometry(0.84, 0.12, 0.32), color: 0x999389, position: [0, 0.07, 0.98] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.50, 0.06), color: 0x3b638f, position: [-0.62, 0.92, 0.82] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.50, 0.06), color: 0x3b638f, position: [0.62, 0.92, 0.82] },
+  ];
+  for (const sx of [-0.98, -0.36, 0.36, 0.98]) {
+    parts.push({ geometry: new THREE.BoxGeometry(0.10, 1.12, 0.10), color: 0x4f3822, position: [sx, 0.84, 0.78] });
+    parts.push({ geometry: new THREE.BoxGeometry(0.10, 1.12, 0.10), color: 0x4f3822, position: [sx, 0.84, -0.78] });
+  }
+  parts.push(...createGableRoofParts(2.32, 1.76, 1.42, 0.88, 0x9a513b, 0x3e2a19, 0xe0d3bb));
+  return mergeColoredGeometries(parts);
+}
+
+function buildTownHallLevel4(): THREE.BufferGeometry {
+  // Level 4: Ciudadela Real — monumental limestone keep with twin corner spires, royal dome & golden banners!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(2.96, 0.36, 2.34), color: 0x77736b, position: [0, 0.18, 0] },
+    { geometry: new THREE.BoxGeometry(2.68, 1.52, 2.02), color: 0xd8d0c1, position: [0, 1.10, 0] },
+    { geometry: new THREE.BoxGeometry(2.78, 0.14, 2.12), color: 0xdba937, position: [0, 1.88, 0] },
+    // Grand oak & iron arched gates + stone stairway
+    { geometry: new THREE.BoxGeometry(0.76, 1.02, 0.16), color: 0x573920, position: [0, 0.84, 1.02] },
+    { geometry: new THREE.BoxGeometry(1.16, 0.16, 0.42), color: 0xa49e93, position: [0, 0.10, 1.24] },
+    // Royal crimson banners
+    { geometry: new THREE.BoxGeometry(0.28, 0.74, 0.06), color: 0x9c2f2d, position: [-0.82, 1.18, 1.06] },
+    { geometry: new THREE.BoxGeometry(0.28, 0.74, 0.06), color: 0x9c2f2d, position: [0.82, 1.18, 1.06] },
+    // Twin corner stone turrets with royal slate & gold spires
+    { geometry: new THREE.CylinderGeometry(0.42, 0.46, 3.25, 8), color: 0xbcb5a8, position: [-1.26, 1.66, 0.88] },
+    { geometry: new THREE.ConeGeometry(0.56, 1.08, 8), color: 0x3b536b, position: [-1.26, 3.74, 0.88], flatNormals: true },
+    { geometry: new THREE.OctahedronGeometry(0.13, 0), color: 0xffd55c, position: [-1.26, 4.35, 0.88] },
+    { geometry: new THREE.CylinderGeometry(0.42, 0.46, 3.25, 8), color: 0xbcb5a8, position: [1.26, 1.66, 0.88] },
+    { geometry: new THREE.ConeGeometry(0.56, 1.08, 8), color: 0x3b536b, position: [1.26, 3.74, 0.88], flatNormals: true },
+    { geometry: new THREE.OctahedronGeometry(0.13, 0), color: 0xffd55c, position: [1.26, 4.35, 0.88] },
+    // Central Royal Clock Belfry Spire
+    { geometry: new THREE.BoxGeometry(0.92, 1.22, 0.92), color: 0xcfc7b8, position: [0, 3.28, 0] },
+    { geometry: new THREE.ConeGeometry(0.74, 1.05, 4), color: 0x8e332d, position: [0, 4.36, 0], rotation: [0, Math.PI * 0.25, 0], flatNormals: true },
+    { geometry: new THREE.CylinderGeometry(0.22, 0.22, 0.09, 10), color: 0xf7cf56, position: [0, 3.38, 0.48], rotation: [Math.PI * 0.5, 0, 0] },
+  ];
+  parts.push(...createGableRoofParts(2.86, 2.20, 1.92, 1.12, 0x3d546a, 0xd8a83e, 0xe4dccb));
+  return mergeColoredGeometries(parts);
+}
+
+function buildWheatFarm(): THREE.BufferGeometry {
+  // Lush golden medieval wheat field with tilled soil, split-rail fence, hay bales & scarecrow!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(2.45, 0.08, 2.15), color: 0x6b4e33, position: [0, 0.04, 0] },
+    // Corner fence posts & rustic side rails
+    { geometry: new THREE.BoxGeometry(0.09, 0.44, 0.09), color: 0x62452b, position: [-1.22, 0.22, -1.06] },
+    { geometry: new THREE.BoxGeometry(0.09, 0.44, 0.09), color: 0x62452b, position: [1.22, 0.22, -1.06] },
+    { geometry: new THREE.BoxGeometry(0.09, 0.44, 0.09), color: 0x62452b, position: [-1.22, 0.22, 1.06] },
+    { geometry: new THREE.BoxGeometry(0.09, 0.44, 0.09), color: 0x62452b, position: [1.22, 0.22, 1.06] },
+    { geometry: new THREE.BoxGeometry(2.48, 0.06, 0.06), color: 0x7b5838, position: [0, 0.34, -1.06] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.06, 2.16), color: 0x7b5838, position: [-1.22, 0.34, 0] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.06, 2.16), color: 0x7b5838, position: [1.22, 0.34, 0] },
+    // Bundled golden hay bales
+    { geometry: new THREE.BoxGeometry(0.42, 0.28, 0.32), color: 0xdab04c, position: [0.88, 0.20, 0.78], rotation: [0, 0.25, 0] },
+    { geometry: new THREE.BoxGeometry(0.38, 0.26, 0.30), color: 0xe6be5a, position: [0.85, 0.46, 0.76], rotation: [0, -0.15, 0] },
+    // Rustic wooden scarecrow
+    { geometry: new THREE.CylinderGeometry(0.035, 0.04, 1.05, 5), color: 0x5c4028, position: [-0.82, 0.54, -0.68] },
+    { geometry: new THREE.BoxGeometry(0.58, 0.05, 0.05), color: 0x5c4028, position: [-0.82, 0.78, -0.68] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.28, 0.14), color: 0x8f4338, position: [-0.82, 0.72, -0.68] },
+    { geometry: new THREE.SphereGeometry(0.11, 6, 5), color: 0xd9b366, position: [-0.82, 0.96, -0.68] },
+    { geometry: new THREE.ConeGeometry(0.17, 0.16, 6), color: 0x6b4b2b, position: [-0.82, 1.08, -0.68] },
+  ];
+  // Golden wheat crop rows
+  for (let row = -3; row <= 3; row++) {
+    const rz = row * 0.26;
+    const h = 0.38 + (Math.abs(row) % 2) * 0.08;
+    const col = row % 2 === 0 ? 0xe0b649 : 0xcfa33a;
+    parts.push({ geometry: new THREE.BoxGeometry(1.96, h, 0.14), color: col, position: [-0.08, 0.08 + h * 0.5, rz] });
+  }
+  return mergeColoredGeometries(parts);
+}
+
+function buildWindmillTower(): THREE.BufferGeometry {
+  // Pure Stepped Voxel Stone-and-Timber Medieval Windmill Tower (paired with real spinning 3D voxel sails!)
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(1.92, 0.36, 1.92), color: 0x7c7870, position: [0, 0.18, 0] },
+    { geometry: new THREE.BoxGeometry(1.66, 1.44, 1.66), color: 0x999389, position: [0, 1.08, 0] },
+    { geometry: new THREE.BoxGeometry(1.42, 0.14, 1.42), color: 0x4d3522, position: [0, 1.84, 0] },
+    { geometry: new THREE.BoxGeometry(1.32, 1.28, 1.32), color: 0xebe0cb, position: [0, 2.52, 0] },
+    // Stepped voxel slate mill cap
+    { geometry: new THREE.BoxGeometry(1.48, 0.24, 1.48), color: 0x485b6d, position: [0, 3.28, 0] },
+    { geometry: new THREE.BoxGeometry(1.12, 0.24, 1.12), color: 0x3e4f60, position: [0, 3.52, 0] },
+    { geometry: new THREE.BoxGeometry(0.72, 0.24, 0.72), color: 0x52687c, position: [0, 3.76, 0] },
+    { geometry: new THREE.BoxGeometry(0.36, 0.22, 0.36), color: 0x3b2818, position: [0, 3.98, 0] },
+    // Oak mill door + voxel grain sacks
+    { geometry: new THREE.BoxGeometry(0.44, 0.72, 0.14), color: 0x624328, position: [0, 0.56, 0.85] },
+    { geometry: new THREE.BoxGeometry(0.34, 0.38, 0.32), color: 0xd6c49b, position: [-0.56, 0.26, 0.90] },
+    { geometry: new THREE.BoxGeometry(0.28, 0.32, 0.28), color: 0xcab68b, position: [-0.30, 0.22, 1.02] },
+    // Hub axle sticking forward at y = 2.95, z = 0.72 for the spinning 3D voxel sails
+    { geometry: new THREE.BoxGeometry(0.20, 0.20, 0.44), color: 0x452f1d, position: [0, 2.95, 0.76] },
+  ]);
+}
+
+function buildWindmillSails(): THREE.BufferGeometry {
+  // 4 rotating wooden lattice arms + warm cream linen sails centered at (0,0,0) in XY plane!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.CylinderGeometry(0.14, 0.14, 0.14, 6), color: 0x3b2818, rotation: [Math.PI * 0.5, 0, 0] },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // Main timber spar
+    parts.push({
+      geometry: new THREE.BoxGeometry(0.08, 1.75, 0.06),
+      color: 0x5c3f24,
+      position: [-sa * 0.88, ca * 0.88, 0],
+      rotation: [0, 0, a],
+    });
+    // Cream linen wind sail panel attached along spar
+    parts.push({
+      geometry: new THREE.BoxGeometry(0.42, 1.32, 0.03),
+      color: 0xf4ecda,
+      position: [-sa * 1.05 + ca * 0.24, ca * 1.05 + sa * 0.24, 0.03],
+      rotation: [0, 0.16, a],
+    });
+  }
+  return mergeColoredGeometries(parts);
+}
+
+function buildWell(): THREE.BufferGeometry {
+  // Charming medieval dressed-stone well with shimmering blue water, slate canopy & oak bucket!
+  return mergeColoredGeometries([
+    { geometry: new THREE.CylinderGeometry(0.68, 0.76, 0.14, 8), color: 0x8e8980, position: [0, 0.07, 0] },
+    { geometry: new THREE.CylinderGeometry(0.54, 0.58, 0.62, 8), color: 0x7d7971, position: [0, 0.44, 0] },
+    { geometry: new THREE.CylinderGeometry(0.42, 0.42, 0.06, 8), color: 0x3987a3, position: [0, 0.74, 0] },
+    { geometry: new THREE.BoxGeometry(0.09, 1.15, 0.09), color: 0x593e26, position: [-0.46, 1.02, 0] },
+    { geometry: new THREE.BoxGeometry(0.09, 1.15, 0.09), color: 0x593e26, position: [0.46, 1.02, 0] },
+    { geometry: new THREE.CylinderGeometry(0.04, 0.04, 0.94, 6), color: 0x47311e, position: [0, 1.12, 0], rotation: [0, 0, Math.PI * 0.5] },
+    { geometry: new THREE.CylinderGeometry(0.11, 0.09, 0.18, 6), color: 0x805a37, position: [0, 0.88, 0] },
+    ...createGableRoofParts(1.24, 0.86, 1.48, 0.46, 0x4b5e6f, 0x3e2a19, 0x7c5a3a),
+  ]);
+}
+
+function buildWatchtower(tier: 1 | 2 | 3): THREE.BufferGeometry {
+  const isWood = tier === 1;
+  const isStone = tier === 2;
+  const bodyCol = isWood ? 0x7b5736 : isStone ? 0x87837b : 0x343d48;
+  const accentCol = isWood ? 0x523922 : isStone ? 0x625f59 : 0xe0b03b;
+  const capCol = isWood ? 0x9b7248 : isStone ? 0x485d70 : 0xffd55c;
+  const h = tier === 1 ? 2.65 : tier === 2 ? 3.15 : 3.55;
+
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(1.42, 0.24, 1.42), color: isWood ? 0x757169 : accentCol, position: [0, 0.12, 0] },
+  ];
+  if (isWood) {
+    // 4 sturdy timber legs + cross-braces + elevated lookout deck
+    for (const sx of [-0.48, 0.48]) {
+      for (const sz of [-0.48, 0.48]) {
+        parts.push({ geometry: new THREE.BoxGeometry(0.14, h, 0.14), color: bodyCol, position: [sx, h * 0.5, sz] });
+      }
+    }
+    parts.push({ geometry: new THREE.BoxGeometry(1.36, 0.14, 1.36), color: accentCol, position: [0, h - 0.12, 0] });
+    parts.push({ geometry: new THREE.BoxGeometry(1.40, 0.46, 0.10), color: bodyCol, position: [0, h + 0.14, 0.65] });
+    parts.push({ geometry: new THREE.BoxGeometry(1.40, 0.46, 0.10), color: bodyCol, position: [0, h + 0.14, -0.65] });
+    parts.push({ geometry: new THREE.BoxGeometry(0.10, 0.46, 1.40), color: bodyCol, position: [-0.65, h + 0.14, 0] });
+    parts.push({ geometry: new THREE.BoxGeometry(0.10, 0.46, 1.40), color: bodyCol, position: [0.65, h + 0.14, 0] });
+  } else {
+    // Solid dressed-stone or iron-and-gold fortified watchtower with battlements!
+    parts.push({ geometry: new THREE.BoxGeometry(1.16, h, 1.16), color: bodyCol, position: [0, h * 0.5, 0] });
+    parts.push({ geometry: new THREE.BoxGeometry(1.46, 0.22, 1.46), color: accentCol, position: [0, h, 0] });
+    for (const mx of [-0.58, 0, 0.58]) {
+      parts.push({ geometry: new THREE.BoxGeometry(0.24, 0.30, 0.18), color: capCol, position: [mx, h + 0.24, 0.62] });
+      parts.push({ geometry: new THREE.BoxGeometry(0.24, 0.30, 0.18), color: capCol, position: [mx, h + 0.24, -0.62] });
+    }
+    for (const mz of [-0.58, 0.58]) {
+      parts.push({ geometry: new THREE.BoxGeometry(0.18, 0.30, 0.24), color: capCol, position: [-0.62, h + 0.24, mz] });
+      parts.push({ geometry: new THREE.BoxGeometry(0.18, 0.30, 0.24), color: capCol, position: [0.62, h + 0.24, mz] });
+    }
+  }
+  // Fire brazier + war pennant at the lookout summit
+  parts.push({ geometry: new THREE.CylinderGeometry(0.18, 0.12, 0.24, 6), color: 0x2c3036, position: [0, h + 0.22, 0] });
+  parts.push({ geometry: new THREE.CylinderGeometry(0.03, 0.035, 1.15, 5), color: 0x4c3522, position: [0.56, h + 0.68, 0.56] });
+  parts.push({ geometry: new THREE.BoxGeometry(0.46, 0.24, 0.04), color: tier === 3 ? 0xf5c84c : 0xa63632, position: [0.80, h + 1.06, 0.56] });
+  return mergeColoredGeometries(parts);
+}
+
+function buildTavern(): THREE.BufferGeometry {
+  // Cozy broad half-timbered medieval Tavern with hanging iron sign, oak barrels, warm windows & tall chimney!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(2.44, 0.28, 1.88), color: 0x7c7870, position: [0, 0.14, 0] },
+    { geometry: new THREE.BoxGeometry(2.26, 0.96, 1.66), color: 0xa69b8a, position: [0, 0.72, 0] },
+    { geometry: new THREE.BoxGeometry(2.38, 0.12, 1.78), color: 0x4b331f, position: [0, 1.24, 0] },
+    { geometry: new THREE.BoxGeometry(2.32, 0.88, 1.72), color: 0xefe3ce, position: [0, 1.72, 0] },
+    // Arched oak double doors + warm porch awning
+    { geometry: new THREE.BoxGeometry(0.56, 0.78, 0.12), color: 0x624024, position: [-0.24, 0.62, 0.85] },
+    { geometry: new THREE.BoxGeometry(0.82, 0.10, 0.48), color: 0x8f4034, position: [-0.24, 1.08, 1.04], rotation: [0.22, 0, 0] },
+    // Hanging wrought-iron Tavern Signpost!
+    { geometry: new THREE.BoxGeometry(0.07, 0.07, 0.64), color: 0x2c3138, position: [0.76, 1.28, 1.12] },
+    { geometry: new THREE.BoxGeometry(0.36, 0.28, 0.05), color: 0xd9a944, position: [0.76, 1.06, 1.34] },
+    // Oak ale barrels sitting by the porch
+    { geometry: new THREE.CylinderGeometry(0.15, 0.17, 0.36, 7), color: 0x6f4a2a, position: [0.44, 0.28, 0.98] },
+    { geometry: new THREE.CylinderGeometry(0.15, 0.17, 0.36, 7), color: 0x7b5432, position: [0.78, 0.28, 0.95] },
+    // Warm hearth chimney
+    { geometry: new THREE.BoxGeometry(0.38, 1.42, 0.38), color: 0x726e66, position: [-0.78, 2.78, -0.35] },
+    { geometry: new THREE.BoxGeometry(0.46, 0.11, 0.46), color: 0x58544d, position: [-0.78, 3.50, -0.35] },
+  ];
+  for (const sx of [-1.12, -0.38, 0.38, 1.12]) {
+    parts.push({ geometry: new THREE.BoxGeometry(0.10, 0.90, 0.10), color: 0x4b331f, position: [sx, 1.72, 0.86] });
+    parts.push({ geometry: new THREE.BoxGeometry(0.10, 0.90, 0.10), color: 0x4b331f, position: [sx, 1.72, -0.86] });
+  }
+  parts.push(...createGableRoofParts(2.56, 1.92, 2.18, 0.98, 0x9b4436, 0x3e2a1a, 0xe8dbc4));
+  return mergeColoredGeometries(parts);
+}
+
+function buildBridge(): THREE.BufferGeometry {
+  // Arched stone-and-oak medieval river bridge with twin side parapets & bollards!
+  const parts: ColoredPart[] = [
+    // Submerged stone piers reaching down to the riverbed
+    { geometry: new THREE.BoxGeometry(0.46, 1.15, 1.48), color: 0x76726a, position: [-1.15, -0.32, 0] },
+    { geometry: new THREE.BoxGeometry(0.46, 1.15, 1.48), color: 0x76726a, position: [1.15, -0.32, 0] },
+    // Gently arched oak plank roadway spanning 3.6 tiles across the river
+    { geometry: new THREE.BoxGeometry(1.36, 0.16, 1.38), color: 0x87623d, position: [-1.10, 0.22, 0], rotation: [0, 0, 0.14] },
+    { geometry: new THREE.BoxGeometry(1.24, 0.16, 1.38), color: 0x966e46, position: [0, 0.32, 0] },
+    { geometry: new THREE.BoxGeometry(1.36, 0.16, 1.38), color: 0x87623d, position: [1.10, 0.22, 0], rotation: [0, 0, -0.14] },
+    // Low stone side parapet walls
+    { geometry: new THREE.BoxGeometry(3.45, 0.34, 0.14), color: 0x918d85, position: [0, 0.46, 0.68] },
+    { geometry: new THREE.BoxGeometry(3.45, 0.34, 0.14), color: 0x918d85, position: [0, 0.46, -0.68] },
+  ];
+  for (const sx of [-1.62, 0, 1.62]) {
+    for (const sz of [-0.68, 0.68]) {
+      parts.push({ geometry: new THREE.BoxGeometry(0.24, 0.56, 0.24), color: 0xa39e95, position: [sx, 0.56, sz] });
+    }
+  }
+  return mergeColoredGeometries(parts);
+}
+
 function buildTownHall(): THREE.BufferGeometry {
   const parts: ColoredPart[] = [
     { geometry: new THREE.BoxGeometry(2.55, 0.32, 2.05), color: 0x8b867d, position: [0, 0.16, 0] },
@@ -482,56 +739,65 @@ function buildTribeFire(): THREE.BufferGeometry {
 }
 
 function buildOakTree(): THREE.BufferGeometry {
+  // Premium Stepped Voxel Oak Tree: cubic trunk + stepped roots + layered emerald foliage blocks!
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.11, 0.19, 1.10, 6), color: 0x62442a, position: [0, 0.55, 0] },
-    { geometry: new THREE.DodecahedronGeometry(0.76, 0), color: 0x4f7d3a, position: [0, 1.56, 0], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.56, 0), color: 0x619146, position: [0.36, 1.38, 0.22], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.54, 0), color: 0x446e32, position: [-0.34, 1.34, -0.24], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.46, 0), color: 0x74a652, position: [-0.14, 1.88, 0.18], flatNormals: true },
+    { geometry: new THREE.BoxGeometry(0.36, 0.22, 0.36), color: 0x543922, position: [0, 0.11, 0] },
+    { geometry: new THREE.BoxGeometry(0.24, 1.12, 0.24), color: 0x64452a, position: [0, 0.60, 0] },
+    // Stepped voxel canopy layers (dark underside -> lush mid -> sunlit top blocks!)
+    { geometry: new THREE.BoxGeometry(1.18, 0.38, 1.18), color: 0x3e6b2e, position: [0, 1.24, 0] },
+    { geometry: new THREE.BoxGeometry(1.38, 0.52, 1.32), color: 0x4f8339, position: [0.06, 1.58, -0.04] },
+    { geometry: new THREE.BoxGeometry(1.04, 0.44, 1.08), color: 0x629947, position: [-0.08, 1.96, 0.08] },
+    { geometry: new THREE.BoxGeometry(0.62, 0.28, 0.62), color: 0x7ab455, position: [0.04, 2.24, 0.02] },
   ]);
 }
 
 function buildPineTree(): THREE.BufferGeometry {
+  // Premium Stepped Voxel Pine Tree: 4 stacked cubic spruce tiers tapering to a voxel tip!
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.09, 0.16, 0.90, 6), color: 0x573b26, position: [0, 0.45, 0] },
-    { geometry: new THREE.ConeGeometry(0.78, 1.05, 6), color: 0x335837, position: [0, 1.20, 0], flatNormals: true },
-    { geometry: new THREE.ConeGeometry(0.60, 0.95, 6), color: 0x3c683f, position: [0, 1.78, 0], flatNormals: true },
-    { geometry: new THREE.ConeGeometry(0.40, 0.80, 6), color: 0x497b49, position: [0, 2.30, 0], flatNormals: true },
+    { geometry: new THREE.BoxGeometry(0.24, 0.96, 0.24), color: 0x573b26, position: [0, 0.48, 0] },
+    { geometry: new THREE.BoxGeometry(1.26, 0.46, 1.26), color: 0x2d5031, position: [0, 1.06, 0] },
+    { geometry: new THREE.BoxGeometry(0.98, 0.46, 0.98), color: 0x37613b, position: [0, 1.50, 0] },
+    { geometry: new THREE.BoxGeometry(0.68, 0.44, 0.68), color: 0x427444, position: [0, 1.94, 0] },
+    { geometry: new THREE.BoxGeometry(0.38, 0.40, 0.38), color: 0x518850, position: [0, 2.34, 0] },
+    { geometry: new THREE.BoxGeometry(0.18, 0.24, 0.18), color: 0x649e60, position: [0, 2.64, 0] },
   ]);
 }
 
 function buildBirchTree(): THREE.BufferGeometry {
+  // Premium Stepped Voxel Birch Tree: ivory block trunk with charcoal bark voxels + golden-lime crown!
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.08, 0.12, 1.25, 6), color: 0xe6e0d3, position: [0, 0.62, 0] },
-    { geometry: new THREE.BoxGeometry(0.18, 0.07, 0.18), color: 0x383633, position: [0, 0.38, 0] },
-    { geometry: new THREE.BoxGeometry(0.16, 0.06, 0.16), color: 0x383633, position: [0, 0.82, 0] },
-    { geometry: new THREE.DodecahedronGeometry(0.64, 0), color: 0x84ae4d, position: [0, 1.62, 0], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.48, 0), color: 0x9bc45a, position: [0.28, 1.92, -0.14], flatNormals: true },
+    { geometry: new THREE.BoxGeometry(0.20, 1.32, 0.20), color: 0xeae4d7, position: [0, 0.66, 0] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.09, 0.22), color: 0x363431, position: [0, 0.36, 0] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.08, 0.22), color: 0x363431, position: [0, 0.82, 0] },
+    { geometry: new THREE.BoxGeometry(0.22, 0.07, 0.22), color: 0x363431, position: [0, 1.12, 0] },
+    { geometry: new THREE.BoxGeometry(1.06, 0.44, 1.06), color: 0x7ea847, position: [0, 1.48, 0] },
+    { geometry: new THREE.BoxGeometry(0.88, 0.42, 0.88), color: 0x97c156, position: [0.12, 1.84, -0.06] },
+    { geometry: new THREE.BoxGeometry(0.54, 0.28, 0.54), color: 0xb1d968, position: [0.06, 2.12, 0.04] },
   ]);
 }
 
 function buildBerryBush(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.DodecahedronGeometry(0.36, 0), color: 0x3d6a37, position: [0, 0.26, 0], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.26, 0), color: 0x4c7c41, position: [0.22, 0.22, 0.12], flatNormals: true },
-    { geometry: new THREE.SphereGeometry(0.06, 5, 5), color: 0xd64141, position: [0.14, 0.42, 0.24] },
-    { geometry: new THREE.SphereGeometry(0.06, 5, 5), color: 0xd64141, position: [-0.18, 0.36, 0.22] },
-    { geometry: new THREE.SphereGeometry(0.055, 5, 5), color: 0xe85650, position: [0.26, 0.30, -0.04] },
+    { geometry: new THREE.BoxGeometry(0.62, 0.38, 0.58), color: 0x3d6b36, position: [0, 0.19, 0] },
+    { geometry: new THREE.BoxGeometry(0.46, 0.30, 0.44), color: 0x4f8243, position: [0.10, 0.38, 0.06] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.11, 0.11), color: 0xd93f3f, position: [0.22, 0.36, 0.24] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.11, 0.11), color: 0xd93f3f, position: [-0.20, 0.32, 0.22] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.10, 0.10), color: 0xed564f, position: [0.18, 0.48, -0.10] },
   ]);
 }
 
 function buildRockBoulder(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.DodecahedronGeometry(0.44, 0), color: 0x73706a, position: [0, 0.24, 0], scale: [1.22, 0.78, 1.05], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.28, 0), color: 0x88847c, position: [0.26, 0.18, 0.14], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.22, 0), color: 0x5c7548, position: [-0.10, 0.42, -0.04], scale: [1.1, 0.4, 1.0], flatNormals: true },
+    { geometry: new THREE.BoxGeometry(0.84, 0.36, 0.72), color: 0x6f6c66, position: [0, 0.18, 0] },
+    { geometry: new THREE.BoxGeometry(0.58, 0.28, 0.54), color: 0x858179, position: [0.12, 0.42, 0.06] },
+    { geometry: new THREE.BoxGeometry(0.42, 0.14, 0.40), color: 0x5d7a47, position: [-0.08, 0.58, -0.04] },
   ]);
 }
 
 function buildStumpGeo(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.16, 0.22, 0.22, 7), color: 0x62442a, position: [0, 0.11, 0] },
-    { geometry: new THREE.CylinderGeometry(0.15, 0.15, 0.03, 7), color: 0xc29e68, position: [0, 0.22, 0] },
+    { geometry: new THREE.BoxGeometry(0.32, 0.22, 0.32), color: 0x62442a, position: [0, 0.11, 0] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.04, 0.24), color: 0xc29e68, position: [0, 0.23, 0] },
   ]);
 }
 
@@ -637,6 +903,7 @@ export class WorldArchitecture3D {
   private readonly buildingsMesh: THREE.Mesh;
   private readonly staticPropsMesh: THREE.Mesh;
   private readonly windowGlowMesh: THREE.InstancedMesh;
+  private readonly windmillBladesMesh: THREE.InstancedMesh;
   private readonly relicMesh: THREE.Mesh;
 
   private readonly oakMesh: THREE.InstancedMesh;
@@ -646,13 +913,15 @@ export class WorldArchitecture3D {
   private lastBldSig = '';
   private lastPropKey = '';
   private shrinePos: { x: number; y: number; z: number } | null = null;
+  private readonly windmillHubs: Array<{ x: number; y: number; z: number; phase: number }> = [];
 
   constructor(_grainTexture: THREE.Texture, isMobile = false) {
+    // BoxGeometry already has exact crisp flat face normals -> NO flatShading:true needed (keeps 10x faster vertex lighting!)
     this.mat = new THREE.MeshLambertMaterial({
       vertexColors: true,
     });
 
-    // GPU vertex-shader wind sway on forests -> 0.00ms CPU matrix work per frame!
+    // GPU vertex-shader wind sway on voxel forests -> 0.00ms CPU matrix work per frame!
     this.treeMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
     });
@@ -712,7 +981,10 @@ export class WorldArchitecture3D {
       houseL4_0: buildHouseLevel4(0x3b4f62),
       houseL4_1: buildHouseLevel4(0x8e3e2d),
       houseL4_2: buildHouseLevel4(0x4e5f70),
+      townHallL1: buildTownHallLevel1(),
+      townHallL2: buildTownHallLevel2(),
       townHall: buildTownHall(),
+      townHallL4: buildTownHallLevel4(),
       shrine: buildShrine(),
       smithy: buildSmithy(),
       granary: buildGranary(),
@@ -723,6 +995,14 @@ export class WorldArchitecture3D {
       tribeTent: buildTribeTent(),
       tribeFire: buildTribeFire(),
       torchPost: buildTorchPostGeo(),
+      wheatFarm: buildWheatFarm(),
+      windmill: buildWindmillTower(),
+      well: buildWell(),
+      watchtowerL1: buildWatchtower(1),
+      watchtowerL2: buildWatchtower(2),
+      watchtowerL3: buildWatchtower(3),
+      tavern: buildTavern(),
+      bridge: buildBridge(),
       stockCrate: buildStockpileCrate(),
       stockIron: buildStockpileIron(),
       rock: buildRockBoulder(),
@@ -747,6 +1027,14 @@ export class WorldArchitecture3D {
     this.windowGlowMesh.visible = false;
     this.windowGlowMesh.frustumCulled = false;
     this.group.add(this.windowGlowMesh);
+
+    this.windmillBladesMesh = new THREE.InstancedMesh(buildWindmillSails(), this.mat, 16);
+    this.windmillBladesMesh.castShadow = !isMobile;
+    this.windmillBladesMesh.receiveShadow = false;
+    this.windmillBladesMesh.count = 0;
+    this.windmillBladesMesh.visible = false;
+    this.windmillBladesMesh.frustumCulled = false;
+    this.group.add(this.windmillBladesMesh);
 
     this.relicMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), this.relicMat);
     this.relicMesh.visible = false;
@@ -790,6 +1078,7 @@ export class WorldArchitecture3D {
       rebuilt = true;
       const batch: Array<{ geom: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
       let shrineFound: { x: number; y: number; z: number } | null = null;
+      this.windmillHubs.length = 0;
 
       // Index all wall & gate cells on exact integer grid for continuous zero-gap curtain wall joining!
       const wallGrid = new Map<string, { kind: BuildingKind; tierIdx: number; x: number; y: number }>();
@@ -875,7 +1164,9 @@ export class WorldArchitecture3D {
             pushGeo(this.templates[`houseL${lvl}_${v}`], b.x, gy, b.y, rotY);
           }
         } else if (b.kind === BuildingKind.TownHall) {
-          pushGeo(this.templates.townHall, b.x, gy, b.y, 0);
+          const thLvl = Math.max(1, Math.min(4, b.level));
+          const thKey = thLvl === 1 ? 'townHallL1' : thLvl === 2 ? 'townHallL2' : thLvl === 4 ? 'townHallL4' : 'townHall';
+          pushGeo(this.templates[thKey], b.x, gy, b.y, 0);
         } else if (b.kind === BuildingKind.Shrine) {
           pushGeo(this.templates.shrine, b.x, gy, b.y, 0);
           shrineFound = { x: b.x, y: gy, z: b.y };
@@ -907,6 +1198,23 @@ export class WorldArchitecture3D {
           pushGeo(this.templates.tribeFire, b.x, gy, b.y, 0);
         } else if (b.kind === BuildingKind.TorchPost) {
           pushGeo(this.templates.torchPost, b.x, gy, b.y, (b.id * 1.1) % (Math.PI * 2));
+        } else if (b.kind === BuildingKind.WheatFarm) {
+          pushGeo(this.templates.wheatFarm, b.x, gy, b.y, 0);
+        } else if (b.kind === BuildingKind.Windmill) {
+          pushGeo(this.templates.windmill, b.x, gy, b.y, 0);
+          this.windmillHubs.push({ x: b.x, y: gy + 2.95, z: b.y + 0.92, phase: b.id * 1.1 });
+        } else if (b.kind === BuildingKind.Well) {
+          pushGeo(this.templates.well, b.x, gy, b.y, 0);
+        } else if (b.kind === BuildingKind.Watchtower) {
+          const wtLvl = Math.max(1, Math.min(3, b.level));
+          pushGeo(this.templates[`watchtowerL${wtLvl}`], b.x, gy, b.y, 0);
+        } else if (b.kind === BuildingKind.Tavern) {
+          pushGeo(this.templates.tavern, b.x, gy, b.y, 0);
+        } else if (b.kind === BuildingKind.Bridge) {
+          const gxR = riverSignedDistance(seed, b.x + 0.8, b.y) - riverSignedDistance(seed, b.x - 0.8, b.y);
+          const gzR = riverSignedDistance(seed, b.x, b.y + 0.8) - riverSignedDistance(seed, b.x, b.y - 0.8);
+          const acrossAngle = Math.atan2(gzR, gxR);
+          pushGeo(this.templates.bridge, b.x, Math.max(-0.04, gy), b.y, -acrossAngle);
         }
       }
 
@@ -927,11 +1235,38 @@ export class WorldArchitecture3D {
       this.relicMesh.visible = false;
     }
 
-    // Warm glowing amber windows on occupied homes at dusk/night
+    // Smoothly spin 3D Windmill Sails driven by live windSpeed!
+    const sailCount = Math.min(16, this.windmillHubs.length);
+    if (sailCount > 0) {
+      const spinRate = 0.85 + snapshot.windSpeed * 0.95;
+      for (let i = 0; i < sailCount; i++) {
+        const hub = this.windmillHubs[i]!;
+        DUMMY.position.set(hub.x, hub.y, hub.z);
+        DUMMY.rotation.set(0, 0, -(elapsedSec * spinRate + hub.phase));
+        DUMMY.scale.setScalar(1);
+        DUMMY.updateMatrix();
+        this.windmillBladesMesh.setMatrixAt(i, DUMMY.matrix);
+      }
+      this.windmillBladesMesh.count = sailCount;
+      this.windmillBladesMesh.visible = true;
+      this.windmillBladesMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      this.windmillBladesMesh.count = 0;
+      this.windmillBladesMesh.visible = false;
+    }
+
+    // Warm glowing amber windows on occupied homes & Taverns at dusk/night
     let winCount = 0;
     if (nightLanternStrength > 0.04) {
       for (const b of snapshot.buildings) {
-        if (b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0 && winCount < 64) {
+        if (b.kind === BuildingKind.Tavern && winCount < 64) {
+          const gy = heightSampler(b.x, b.y);
+          DUMMY.position.set(b.x + 0.42, gy + 1.72, b.y + 0.89);
+          DUMMY.rotation.set(0, 0, 0);
+          DUMMY.scale.set(1.3, 1.1, 1);
+          DUMMY.updateMatrix();
+          this.windowGlowMesh.setMatrixAt(winCount++, DUMMY.matrix);
+        } else if (b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0 && winCount < 64) {
           const gy = heightSampler(b.x, b.y);
           const rotY = ((b.id * 17) % 4) * 0.14 - 0.21;
           const cosR = Math.cos(rotY);

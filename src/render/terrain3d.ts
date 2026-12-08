@@ -81,7 +81,7 @@ export class TerrainSystem3D {
     this.terrainGeo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
     this.terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
 
-    // Fast Lambert shader (zero PBR GGX/bump-derivative overhead -> 4x-6x faster on mobile GPUs!)
+    // Ultra-fast per-vertex Lambert shader (ZERO flatShading dFdx/dFdy per-pixel derivative overhead!)
     this.terrainMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
     });
@@ -160,7 +160,14 @@ export class TerrainSystem3D {
         const idx = gz * VERTS_SIDE + gx;
         const i3 = idx * 3;
 
-        const y = sampleTerrainHeight(seed, wx, wz);
+        const rawY = sampleTerrainHeight(seed, wx, wz);
+        // Subtle premium voxel terrace quantization on hills/mountains (keeps meadows & water beds smooth!)
+        const y =
+          rawY > 0.28
+            ? 0.28 + Math.round((rawY - 0.28) * 3.2) / 3.2
+            : rawY < WATER_LEVEL - 0.12
+              ? Math.round(rawY * 4) / 4
+              : rawY;
         this.heights[idx] = y;
         this.positions[i3] = wx;
         this.positions[i3 + 1] = y;

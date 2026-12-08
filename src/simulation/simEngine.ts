@@ -5,6 +5,7 @@ import {
   DAYS_PER_SEASON,
   DiplomacyId,
   FEMALE_NAMES,
+  FxBurstKind,
   GRAVITY_MPS2,
   INITIAL_PALISADE_RADIUS,
   MALE_NAMES,
@@ -24,6 +25,7 @@ import {
   SexAge,
   TICKS_PER_DAY,
   TownPlanId,
+  WeaponId,
   WeatherKind,
 } from '../core/constants.ts';
 import { hashTypedArrays } from '../core/hash.ts';
@@ -97,6 +99,11 @@ import {
   tryRepairOrAddPalisadeSegment,
 } from './housing.ts';
 import {
+  stepFunctionalBuildings,
+  stepOrganicPopulationGrowth,
+  stepPioneerExpedition,
+} from './kingdomSystems.ts';
+import {
   castChosenPower,
   getChosenCitizenIds,
   getReligionCounts,
@@ -119,6 +126,9 @@ export class SimEngine {
   tick = 0;
   speed = 1;
   settlementName = 'Valdecuervo';
+  founded = false;
+  pioneerTargetX = 0;
+  pioneerTargetY = 0;
   settlementX = 0;
   settlementY = 0;
   weather: WeatherKind = WeatherKind.Clear;
@@ -149,14 +159,14 @@ export class SimEngine {
   private currentSpeakerSnapshot: SpeakerSnapshot | null = null;
   private readonly pendingAudio: AudioCue[] = [];
 
-  constructor(seed = 149207) {
+  constructor(seed = 149207, startMode: 'pioneer' | 'established' = 'pioneer') {
     this.seed = seed >>> 0;
     this.worldRng = new SeededRng(this.seed);
     this.chunks = new ChunkManager(this.seed);
-    this.bootstrapNewWorld(this.seed);
+    this.bootstrapNewWorld(this.seed, startMode);
   }
 
-  bootstrapNewWorld(seed: number): void {
+  bootstrapNewWorld(seed: number, startMode: 'pioneer' | 'established' = 'pioneer'): void {
     this.seed = seed >>> 0;
     this.tick = 0;
     this.speed = 1;
@@ -164,6 +174,9 @@ export class SimEngine {
     this.taxRate = 10;
     this.palisadeRadius = INITIAL_PALISADE_RADIUS;
     this.wardLevel = 1;
+    this.founded = startMode === 'established';
+    this.pioneerTargetX = 0;
+    this.pioneerTargetY = 0;
     this.settlementX = 0;
     this.settlementY = 0;
     this.weather = WeatherKind.Clear;
@@ -175,7 +188,7 @@ export class SimEngine {
       faith: 42,
       dominantReligion: ReligionId.CultoDelAlba,
     };
-    this.nextRaidTick = 1650;
+    this.nextRaidTick = startMode === 'pioneer' ? 3200 : 1650;
     this.cameraFocusX = 0;
     this.cameraFocusY = 0;
     this.activeSpeakerState = {
@@ -191,6 +204,142 @@ export class SimEngine {
     this.ecs.reset();
     this.chunks = new ChunkManager(this.seed);
     this.chunks.ensureRegion(0, 0, 3, 0);
+
+    if (startMode === 'pioneer') {
+      this.bootstrapPioneerExpedition();
+      return;
+    }
+
+    this.bootstrapEstablishedTown();
+  }
+
+  /**
+   * True Start-From-Zero Pioneer Expedition:
+   * - ZERO pre-built village structures (only distant wild mines, rival tribe camp & wildlife).
+   * - 2 Bonded Founding Couples (Mateo & Clara, Rodrigo & Inés) + Dog + Cat + Loaded Horse Supply Wagon.
+   * - Player guides the two couples across the wild valley and founds the settlement wherever they choose!
+   */
+  private bootstrapPioneerExpedition(): void {
+    const freshLedger = new ResourceLedger();
+    // Starting pioneer wagon supplies (100% double-entry balanced)
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Madera, 64);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Piedra, 38);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Hierro, 12);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Carne, 12);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Pescado, 10);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Comida, 40);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Pieles, 8);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Monedas, 180);
+
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Madera, 0);
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Piedra, 0);
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Hierro, 0);
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Carne, 0);
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Pescado, 0);
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Comida, 0);
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Pieles, 0);
+    freshLedger.seedInitial('MARKET_STALL', ResourceId.Monedas, 20);
+    this.ledger.deserialize(freshLedger.serialize());
+
+    // Distant frontier iron mines & the Pioneers' loaded Horse Supply Wagon
+    seedMinesAndCarriages(this.ecs, this.chunks);
+    if (this.ecs.carriageCount > 0) {
+      this.ecs.cartX[0] = -1.9;
+      this.ecs.cartY[0] = -1.2;
+      this.ecs.cartTargetX[0] = -1.9;
+      this.ecs.cartTargetY[0] = -1.2;
+      this.ecs.cartCargoQty[0] = 12;
+    }
+
+    // The 2 Founding Couples (4 pioneers: 2 married/bonded pairs)
+    const pioneers: readonly {
+      name: string;
+      sexAge: SexAge;
+      role: RoleId;
+      x: number;
+      y: number;
+      coin: number;
+      weapon: WeaponId;
+      religion: ReligionId;
+    }[] = [
+      { name: 'Mateo del Valle', sexAge: SexAge.Man, role: RoleId.Constructor, x: -0.9, y: 0.7, coin: 22, weapon: WeaponId.Club, religion: ReligionId.CultoDelAlba },
+      { name: 'Clara del Valle', sexAge: SexAge.Woman, role: RoleId.Recolector, x: 0.15, y: 0.9, coin: 22, weapon: WeaponId.None, religion: ReligionId.CultoDelAlba },
+      { name: 'Rodrigo Montoro', sexAge: SexAge.Man, role: RoleId.Cazador, x: -0.6, y: -0.5, coin: 22, weapon: WeaponId.Spear, religion: ReligionId.SendaDelRoble },
+      { name: 'Inés Montoro', sexAge: SexAge.Woman, role: RoleId.Comerciante, x: 0.65, y: -0.4, coin: 22, weapon: WeaponId.None, religion: ReligionId.OrdenDelHierro },
+    ];
+
+    let totalCoins = 0;
+    for (const p of pioneers) {
+      const cid = this.ecs.spawnCitizen({
+        name: p.name,
+        sexAge: p.sexAge,
+        role: p.role,
+        x: p.x,
+        y: p.y,
+        coin: p.coin,
+        brave: this.worldRng.int(58, 92),
+        diligent: this.worldRng.int(65, 96),
+        sociable: this.worldRng.int(55, 92),
+        frugal: this.worldRng.int(45, 84),
+        religion: p.religion,
+        rngSeed: this.worldRng.int(1, 0x7fffffff),
+      });
+      if (cid >= 0) {
+        this.ecs.citizenWeapon[cid] = p.weapon;
+        totalCoins += p.coin;
+      }
+    }
+    this.ledger.seedInitial('CITIZEN_WALLET', ResourceId.Monedas, totalCoins);
+
+    // Bond Couple 1 (Mateo & Clara) and Couple 2 (Rodrigo & Inés) deeply!
+    this.ecs.citizenSpouseId[0] = 1;
+    this.ecs.citizenSpouseId[1] = 0;
+    this.ecs.citizenSpouseId[2] = 3;
+    this.ecs.citizenSpouseId[3] = 2;
+    this.ecs.adjustAffinity(0, 1, 82);
+    this.ecs.adjustAffinity(2, 3, 82);
+    this.ecs.adjustAffinity(0, 2, 42);
+    this.ecs.adjustAffinity(1, 3, 46);
+    this.ecs.adjustAffinity(0, 3, 32);
+    this.ecs.adjustAffinity(1, 2, 32);
+
+    // 1 Loyal Pioneer Dog + 1 Pioneer Cat traveling alongside the couples
+    this.ecs.spawnPet({
+      name: PET_DOG_NAMES[0],
+      species: PetSpecies.Dog,
+      ownerId: 0,
+      x: 1.45,
+      y: 0.6,
+      rngSeed: this.worldRng.int(1, 0x7fffffff),
+    });
+    this.ecs.spawnPet({
+      name: PET_CAT_NAMES[0],
+      species: PetSpecies.Cat,
+      ownerId: 1,
+      x: -1.3,
+      y: -0.9,
+      rngSeed: this.worldRng.int(1, 0x7fffffff),
+    });
+
+    seedInitialWildlife(this.ecs, this.chunks, this.worldRng);
+    seedInitialTribes(this.ecs, this.chunks, this.worldRng);
+    this.market.recomputePrices(this.ledger);
+
+    this.ecs.addChronicle(
+      0,
+      1,
+      'Dos parejas pioneras (Mateo y Clara, Rodrigo e Inés) llegan al valle virgen.',
+      'positive',
+    );
+    this.ecs.addChronicle(
+      0,
+      1,
+      'Guía a las parejas tocando el terreno y pulsa Fundar Aldea cuando elijas tu hogar.',
+      'neutral',
+    );
+  }
+
+  private bootstrapEstablishedTown(): void {
 
     // Closed-loop double-entry initial stocks (including mined Hierro!)
     const freshLedger = new ResourceLedger();
@@ -490,68 +639,87 @@ export class SimEngine {
     // Step projectiles & FX bursts (including arrow water-contact splashes!)
     this.stepProjectilesAndFx();
 
-    // Step citizens, pets, wildlife, rival tribes, raiders, expeditions & religions
-    stepCitizensSimulation(
-      this.ecs,
-      this.chunks,
-      this.spatial,
-      this.ledger,
-      this.market,
-      this.tick,
-      day,
-      dayTime,
-      season,
-      this.mayorPlan,
-      this.taxRate,
-      this.palisadeRadius,
-      this.pendingAudio,
-    );
+    if (!this.founded) {
+      // Pre-founding Pioneer Expedition: guide the 2 bonded couples & supply wagon across the wild valley!
+      stepPioneerExpedition(this.ecs, this.chunks, this.pioneerTargetX, this.pioneerTargetY, this.tick);
+      stepWildlifeEcology(this.ecs, this.chunks, this.tick, 4.0, dayTime, this.worldRng);
+      stepRivalTribes(this.ecs, this.chunks, this.ledger, this.tick, day, 4.0);
+    } else {
+      // Founded Living Kingdom: full autonomous society, functional buildings, watchtowers & organic growth!
+      stepCitizensSimulation(
+        this.ecs,
+        this.chunks,
+        this.spatial,
+        this.ledger,
+        this.market,
+        this.tick,
+        day,
+        dayTime,
+        season,
+        this.mayorPlan,
+        this.taxRate,
+        this.palisadeRadius,
+        this.pendingAudio,
+      );
 
-    stepExpeditionsAndCarriages(this.ecs, this.chunks, this.ledger, this.tick, day, this.pendingAudio);
-    stepPetsEcology(this.ecs, this.chunks, this.tick, this.pendingAudio);
-    stepWildlifeEcology(this.ecs, this.chunks, this.tick, this.palisadeRadius, dayTime, this.worldRng);
-    stepRivalTribes(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius);
-    stepRaiders(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius, this.pendingAudio);
-    stepReligionAndSmithing(this.ecs, this.ledger, this.religionState, this.tick, day, dayTime);
+      stepExpeditionsAndCarriages(this.ecs, this.chunks, this.ledger, this.tick, day, this.pendingAudio);
+      stepPetsEcology(this.ecs, this.chunks, this.tick, this.pendingAudio);
+      stepWildlifeEcology(this.ecs, this.chunks, this.tick, this.palisadeRadius, dayTime, this.worldRng);
+      stepRivalTribes(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius);
+      stepRaiders(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius, this.pendingAudio);
+      stepReligionAndSmithing(this.ecs, this.ledger, this.religionState, this.tick, day, dayTime);
+      stepFunctionalBuildings(this.ecs, this.ledger, this.tick, day, this.pendingAudio);
+      stepOrganicPopulationGrowth(
+        this.ecs,
+        this.chunks,
+        this.ledger,
+        this.worldRng,
+        this.tick,
+        day,
+        this.settlementX,
+        this.settlementY,
+        this.pendingAudio,
+      );
 
-    // Periodic frontier bandit raids (organic threat scaling with settlement age)
-    if (this.tick >= this.nextRaidTick && countActiveRaiders(this.ecs) === 0) {
-      spawnRaiderParty(this.ecs, this.chunks, this.worldRng, this.palisadeRadius, this.tick, day, 3);
-      this.nextRaidTick = this.tick + 2100 + this.worldRng.int(0, 700);
-    }
-
-    if (this.tick % 400 === 0) {
-      rebalanceCitizenRoles(this.ecs, this.ledger, this.tick, day);
-    }
-    if (this.tick % 600 === 0) {
-      this.mayorPlan = evaluateMayorAutonomousPlan(this.ecs, this.ledger, this.mayorPlan);
-      if (this.mayorPlan === TownPlanId.Cercar) {
-        tryRepairOrAddPalisadeSegment(this.ecs, this.chunks, this.ledger, this.palisadeRadius, this.tick);
+      // Periodic frontier bandit raids (only after settlement is established!)
+      if (this.tick >= this.nextRaidTick && countActiveRaiders(this.ecs) === 0) {
+        spawnRaiderParty(this.ecs, this.chunks, this.worldRng, this.palisadeRadius, this.tick, day, 3);
+        this.nextRaidTick = this.tick + 2100 + this.worldRng.int(0, 700);
       }
-      if (countFrontierHomesteads(this.ecs) >= 3) {
-        const res = tryExpandKingdomWard(
-          this.ecs,
-          this.chunks,
-          this.ledger,
-          this.palisadeRadius,
-          this.wardLevel,
-          this.tick,
-          day,
-        );
-        if (res.expanded) {
-          this.palisadeRadius = res.nextRadius;
-          this.wardLevel = res.nextWardLevel;
+
+      if (this.tick % 400 === 0) {
+        rebalanceCitizenRoles(this.ecs, this.ledger, this.tick, day);
+      }
+      if (this.tick % 600 === 0) {
+        this.mayorPlan = evaluateMayorAutonomousPlan(this.ecs, this.ledger, this.mayorPlan);
+        if (this.mayorPlan === TownPlanId.Cercar && this.ecs.buildingCount >= 8) {
+          tryRepairOrAddPalisadeSegment(this.ecs, this.chunks, this.ledger, this.palisadeRadius, this.tick);
+        }
+        if (countFrontierHomesteads(this.ecs) >= 3) {
+          const res = tryExpandKingdomWard(
+            this.ecs,
+            this.chunks,
+            this.ledger,
+            this.palisadeRadius,
+            this.wardLevel,
+            this.tick,
+            day,
+          );
+          if (res.expanded) {
+            this.palisadeRadius = res.nextRadius;
+            this.wardLevel = res.nextWardLevel;
+          }
         }
       }
-    }
 
-    if (this.tick % TICKS_PER_DAY === 600) {
-      collectMunicipalTaxes(this.ecs, this.ledger, this.taxRate, this.tick, day);
-    }
+      if (this.tick % TICKS_PER_DAY === 600) {
+        collectMunicipalTaxes(this.ecs, this.ledger, this.taxRate, this.tick, day);
+      }
 
-    if (this.tick % 20 === 0) {
-      this.market.recomputePrices(this.ledger);
-      syncDiegeticStockpiles(this.ecs, this.ledger);
+      if (this.tick % 20 === 0) {
+        this.market.recomputePrices(this.ledger);
+        syncDiegeticStockpiles(this.ecs, this.ledger);
+      }
     }
 
     this.stepWeather();
@@ -722,22 +890,59 @@ export class SimEngine {
     }
   }
 
-  foundVillage(worldX: number, worldY: number): { ok: boolean; nextX: number; nextY: number } {
+  guidePioneers(worldX: number, worldY: number): boolean {
+    if (this.founded) return false;
+    if (this.chunks.isDeepWater(worldX, worldY, this.tick)) return false;
+    this.pioneerTargetX = worldX;
+    this.pioneerTargetY = worldY;
+    this.chunks.ensureRegion(worldX, worldY, 2, this.tick);
+    this.ecs.spawnFxBurst(FxBurstKind.Abundance, worldX, worldY, this.tick, 18);
+    this.pendingAudio.push({ kind: 'voice', intensity: 0.4 });
+    return true;
+  }
+
+  foundVillage(worldX?: number, worldY?: number): { ok: boolean; nextX: number; nextY: number } {
+    let targetX = worldX;
+    let targetY = worldY;
+    if (targetX === undefined || targetY === undefined) {
+      // Found right where the 2 pioneering couples are currently standing!
+      let sx = 0;
+      let sy = 0;
+      let n = 0;
+      for (let c = 0; c < this.ecs.citizenCount; c++) {
+        if ((this.ecs.citizenActive[c] ?? 0) === 1) {
+          sx += this.ecs.citizenX[c] ?? 0;
+          sy += this.ecs.citizenY[c] ?? 0;
+          n++;
+        }
+      }
+      targetX = n > 0 ? sx / n : this.pioneerTargetX;
+      targetY = n > 0 ? sy / n : this.pioneerTargetY;
+    }
+
     const res = foundVillageAt(
       this.ecs,
       this.chunks,
       this.seed,
-      worldX,
-      worldY,
+      targetX,
+      targetY,
       this.settlementX,
       this.settlementY,
+      this.founded,
       this.tick,
       this.getDay(),
       this.pendingAudio,
     );
     if (res.ok) {
+      const firstFounding = !this.founded;
+      this.founded = true;
       this.settlementX = res.nextX;
       this.settlementY = res.nextY;
+      this.pioneerTargetX = res.nextX;
+      this.pioneerTargetY = res.nextY;
+      if (firstFounding) {
+        this.nextRaidTick = this.tick + 2400;
+      }
       this.chunks.ensureRegion(this.settlementX, this.settlementY, 3, this.tick);
     }
     return res;
@@ -1180,6 +1385,9 @@ export class SimEngine {
       season: this.getSeason(),
       speed: this.speed,
       settlementName: this.settlementName,
+      founded: this.founded,
+      pioneerTargetX: this.pioneerTargetX,
+      pioneerTargetY: this.pioneerTargetY,
       settlementX: this.settlementX,
       settlementY: this.settlementY,
       weather: this.weather,
@@ -1245,6 +1453,10 @@ export class SimEngine {
       nextRaidTick: this.nextRaidTick,
       settlementX: this.settlementX,
       settlementY: this.settlementY,
+      founded: this.founded,
+      pioneerTargetX: this.pioneerTargetX,
+      pioneerTargetY: this.pioneerTargetY,
+      pioneerSchemaVersion: 4,
       weather: this.weather,
       weatherTimer: this.weatherTimer,
       weatherIntensity: this.weatherIntensity,
@@ -1283,6 +1495,9 @@ export class SimEngine {
     this.nextRaidTick = typeof state.nextRaidTick === 'number' ? state.nextRaidTick : this.tick + 1650;
     this.settlementX = typeof state.settlementX === 'number' ? state.settlementX : 0;
     this.settlementY = typeof state.settlementY === 'number' ? state.settlementY : 0;
+    this.founded = typeof state.founded === 'boolean' ? state.founded : true;
+    this.pioneerTargetX = typeof state.pioneerTargetX === 'number' ? state.pioneerTargetX : this.settlementX;
+    this.pioneerTargetY = typeof state.pioneerTargetY === 'number' ? state.pioneerTargetY : this.settlementY;
     this.weather = state.weather ?? WeatherKind.Clear;
     this.weatherTimer = typeof state.weatherTimer === 'number' ? state.weatherTimer : 1100;
     this.weatherIntensity = typeof state.weatherIntensity === 'number' ? state.weatherIntensity : 0;

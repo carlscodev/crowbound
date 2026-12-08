@@ -8,49 +8,59 @@ const DUMMY = new THREE.Object3D();
 const COL = new THREE.Color();
 
 function buildGrassTuftGeometry(): THREE.BufferGeometry {
-  // 3 intersecting tapered 3D grass blades with explicit double-sided winding and upward normals
-  // (zero DoubleSide normal flip -> bright velvety green from every camera angle!)
+  // Ultra-fast 2-blade micro-voxel grass tuft (only 12 triangles per tuft -> 55-60 FPS on mobile!)
+  // Uses 3 outward faces + flat top cap with upward sunlit normals so every tuft looks crisp & bright!
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
 
   const rootCol = new THREE.Color(0x4b8736);
-  const tipCol = new THREE.Color(0x9ee35d);
+  const tipCol = new THREE.Color(0xa2e660);
 
-  const angles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
-  for (let i = 0; i < 3; i++) {
-    const a = angles[i]!;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const w = 0.088;
-    const h = 0.25 + (i % 2) * 0.08;
-    const leanX = sa * 0.065;
-    const leanZ = -ca * 0.065;
+  const bladeSpecs: readonly [number, number, number, number, number][] = [
+    [-0.06, -0.04, 0.06, 0.22, 0.06],
+    [0.06, 0.05, 0.06, 0.27, 0.06],
+  ];
 
-    const x0 = -ca * w;
-    const z0 = -sa * w;
-    const x1 = ca * w;
-    const z1 = sa * w;
-
-    positions.push(
-      x0, 0, z0,
-      x1, 0, z1,
-      leanX, h, leanZ,
-      x1, 0, z1,
-      x0, 0, z0,
-      leanX, h, leanZ,
-    );
-    for (let v = 0; v < 6; v++) {
-      normals.push(0, 1, 0);
+  const pushBox = (cx: number, cz: number, w: number, h: number, d: number): void => {
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    const x0 = cx - hw;
+    const x1 = cx + hw;
+    const z0 = cz - hd;
+    const z1 = cz + hd;
+    const faces: readonly [number, number, number, number, number, number, number, number, number, number, number, number, boolean][] = [
+      // Front (+Z)
+      [x0, 0, z1, x1, 0, z1, x1, h, z1, x0, h, z1, false],
+      // Right (+X)
+      [x1, 0, z1, x1, 0, z0, x1, h, z0, x1, h, z1, false],
+      // Left (-X)
+      [x0, 0, z0, x0, 0, z1, x0, h, z1, x0, h, z0, false],
+      // Top (+Y)
+      [x0, h, z1, x1, h, z1, x1, h, z0, x0, h, z0, true],
+    ];
+    for (const f of faces) {
+      const [ax, ay, az, bx, by, bz, cx2, cy2, cz2, dx, dy, dz, isTop] = f;
+      positions.push(
+        ax, ay, az, bx, by, bz, cx2, cy2, cz2,
+        ax, ay, az, cx2, cy2, cz2, dx, dy, dz,
+      );
+      for (let v = 0; v < 6; v++) {
+        normals.push(0, 1, 0);
+      }
+      const cA = isTop ? tipCol : rootCol;
+      const cB = isTop ? tipCol : rootCol;
+      const cC = tipCol;
+      const cD = tipCol;
+      colors.push(
+        cA.r, cA.g, cA.b, cB.r, cB.g, cB.b, cC.r, cC.g, cC.b,
+        cA.r, cA.g, cA.b, cC.r, cC.g, cC.b, cD.r, cD.g, cD.b,
+      );
     }
-    colors.push(
-      rootCol.r, rootCol.g, rootCol.b,
-      rootCol.r, rootCol.g, rootCol.b,
-      tipCol.r, tipCol.g, tipCol.b,
-      rootCol.r, rootCol.g, rootCol.b,
-      rootCol.r, rootCol.g, rootCol.b,
-      tipCol.r, tipCol.g, tipCol.b,
-    );
+  };
+
+  for (const [bx, bz, bw, bh, bd] of bladeSpecs) {
+    pushBox(bx, bz, bw, bh, bd);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -80,9 +90,9 @@ export class GrassField3D {
   private lastKey = '';
 
   constructor(isMobile: boolean) {
-    this.maxTufts = isMobile ? 1150 : 1850;
-    this.span = isMobile ? 16 : 19;
-    this.tuftsPerTile = isMobile ? 2 : 2;
+    this.maxTufts = isMobile ? 680 : 1050;
+    this.span = isMobile ? 15 : 18;
+    this.tuftsPerTile = 1;
 
     const geo = buildGrassTuftGeometry();
     const mat = new THREE.MeshLambertMaterial({

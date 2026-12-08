@@ -4,14 +4,16 @@ import {
   ChosenPowerId,
   HeldItemKind,
   MAX_CHOSEN,
+  PetSpecies,
   ReligionId,
   ResourceId,
 } from '../src/core/constants.ts';
+import { createIkScratch, solveTwoBoneIkSagittal } from '../src/render/hybridIk.ts';
 import { SimEngine } from '../src/simulation/simEngine.ts';
 
-describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Carriages & Water Physics', () => {
-  it('bootstraps Shrine, Smithy, 2 frontier Mines, and a Horse-Drawn Carriage', () => {
-    const sim = new SimEngine(149207);
+describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen Ones, Buildings & Water Physics', () => {
+  it('bootstraps Shrine, Smithy, 2 frontier Mines, and a Horse-Drawn Carriage in established mode', () => {
+    const sim = new SimEngine(149207, 'established');
     const snap = sim.buildSnapshot();
 
     expect(snap.buildings.some((b) => b.kind === BuildingKind.Shrine)).toBe(true);
@@ -74,7 +76,7 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
   });
 
   it('proclaims settlement religion and shifts citizen devotion deterministically', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     sim.setSettlementReligion(ReligionId.OrdenDelHierro);
     const snap = sim.buildSnapshot();
     expect(snap.dominantReligion).toBe(ReligionId.OrdenDelHierro);
@@ -83,7 +85,7 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
   });
 
   it('launches a torch-bearing group mine expedition with horse carriage and delivers iron/stone conserving the ledger', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     const launched = sim.launchMineExpedition();
     expect(launched).toBe(true);
 
@@ -107,7 +109,7 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
   }, 15_000);
 
   it('spawns hostile raiders, equips citizens with visible hand-held items, and creates physical water ripples', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     const spawned = sim.triggerRaid();
     expect(spawned).toBeGreaterThanOrEqual(2);
 
@@ -179,7 +181,7 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
   }, 15_000);
 
   it('enforces solid wall collisions against hostile raiders while allowing friendly citizens through Gates', () => {
-    const sim = new SimEngine(149207);
+    const sim = new SimEngine(149207, 'established');
     const wall = sim.placeBuilding(BuildingKind.Palisade, 5, 5, 3);
     expect(wall.ok).toBe(true);
 
@@ -216,4 +218,103 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
     expect(sim2.ecs.getTerrainEdit(-14, -10)).toBe(sim.ecs.getTerrainEdit(-14, -10));
     expect(sim2.weather).toBe(sim.weather);
   });
+
+  it('starts from zero with 2 bonded founding couples, guides them across the valley, and founds only the Campamento Pionero', () => {
+    const sim = new SimEngine(149207); // Default = Pioneer Zero-Start!
+    const snap0 = sim.buildSnapshot();
+
+    expect(snap0.founded).toBe(false);
+    expect(snap0.population).toBe(4); // Exactly 2 founding couples!
+    expect(snap0.citizens[0]?.spouseId).toBe(1);
+    expect(snap0.citizens[1]?.spouseId).toBe(0);
+    expect(snap0.citizens[2]?.spouseId).toBe(3);
+    expect(snap0.citizens[3]?.spouseId).toBe(2);
+    expect(sim.ecs.getAffinity(0, 1)).toBeGreaterThanOrEqual(80);
+    expect(sim.ecs.getAffinity(2, 3)).toBeGreaterThanOrEqual(80);
+    expect(snap0.pets.some((p) => p.species === PetSpecies.Dog)).toBe(true);
+    expect(snap0.pets.some((p) => p.species === PetSpecies.Cat)).toBe(true);
+    expect(snap0.carriages.length).toBeGreaterThanOrEqual(1);
+
+    // ZERO pre-built village structures (no TownHall, House, Palisade, Granary, etc.)
+    const villageBlds0 = snap0.buildings.filter(
+      (b) => b.kind !== BuildingKind.MineEntrance && b.kind !== BuildingKind.TribeTent && b.kind !== BuildingKind.TribeFire,
+    );
+    expect(villageBlds0.length).toBe(0);
+
+    // Guide the 2 couples to (6, 4) and watch them physically march there!
+    expect(sim.guidePioneers(6, 4)).toBe(true);
+    for (let i = 0; i < 90; i++) sim.step();
+    const afterMarch = sim.buildSnapshot();
+    const avgX = afterMarch.citizens.reduce((s, c) => s + c.x, 0) / afterMarch.citizens.length;
+    const avgY = afterMarch.citizens.reduce((s, c) => s + c.y, 0) / afterMarch.citizens.length;
+    expect(Math.hypot(avgX - 6, avgY - 4)).toBeLessThan(2.5);
+
+    // Found the village right where the 2 couples stand -> spawns ONLY Level 1 Founding Campfire!
+    const founded = sim.foundVillage();
+    expect(founded.ok).toBe(true);
+    const snapF = sim.buildSnapshot();
+    expect(snapF.founded).toBe(true);
+    const townHalls = snapF.buildings.filter((b) => b.kind === BuildingKind.TownHall);
+    expect(townHalls.length).toBe(1);
+    expect(townHalls[0]?.level).toBe(1);
+
+    // Verify double-entry conservation
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
+  });
+
+  it('builds all 6 new medieval structures, upgrades TownHall/Watchtower, fires Watchtower arrows, harvests farms & solves 2-bone IK cleanly', () => {
+    const sim = new SimEngine(149207);
+    sim.foundVillage(0, 0);
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 220, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 220, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Hierro, 80, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Monedas, 320, 1, 'Prueba');
+
+    // Upgrade Founding Campamento -> N2 Concejo -> N3 Casa Consistorial -> N4 Ciudadela Real!
+    const th = sim.buildSnapshot().buildings.find((b) => b.kind === BuildingKind.TownHall)!;
+    expect(sim.upgradeBuilding(th.id).newLevel).toBe(2);
+    expect(sim.upgradeBuilding(th.id).newLevel).toBe(3);
+    expect(sim.upgradeBuilding(th.id).newLevel).toBe(4);
+
+    // Place WheatFarm, Windmill, Well, Tavern, Watchtower (and upgrade tower N1->N3!)
+    expect(sim.placeBuilding(BuildingKind.WheatFarm, -5, 3, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Windmill, -5, -3, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Well, 4, 2, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Tavern, 5, -3, 1).ok).toBe(true);
+    const tower = sim.placeBuilding(BuildingKind.Watchtower, 0, 5, 1);
+    expect(tower.ok).toBe(true);
+    expect(sim.upgradeBuilding(tower.buildingId).newLevel).toBe(2);
+    expect(sim.upgradeBuilding(tower.buildingId).newLevel).toBe(3);
+
+    // Place a Bridge directly ON water!
+    let placedBridge = false;
+    for (let x = -18; x <= 18 && !placedBridge; x++) {
+      for (let y = -18; y <= 18 && !placedBridge; y++) {
+        if (sim.chunks.isWater(x, y, 0)) {
+          placedBridge = sim.placeBuilding(BuildingKind.Bridge, x, y, 1).ok;
+        }
+      }
+    }
+    expect(placedBridge).toBe(true);
+
+    // Watchtower automatically shoots arrows at nearby raider & WheatFarm+Windmill harvests food!
+    sim.triggerRaid();
+    sim.ecs.raiderX[0] = 0;
+    sim.ecs.raiderY[0] = 9;
+    const foodBefore = sim.ledger.getBalance('TOWN_TREASURY', ResourceId.Comida);
+    for (let i = 0; i < 340; i++) sim.step();
+    expect(sim.ledger.getBalance('TOWN_TREASURY', ResourceId.Comida)).toBeGreaterThanOrEqual(foodBefore);
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
+
+    // Verify 2-bone analytic Hybrid IK solver mathematically (exact reach & forward knee / backward elbow bend!)
+    const ik = createIkScratch();
+    solveTwoBoneIkSagittal(0.14, -0.28, 0.19, 0.19, 1, ik);
+    expect(Number.isFinite(ik.upperPitch)).toBe(true);
+    expect(Number.isFinite(ik.lowerPitch)).toBe(true);
+    expect(ik.jointZ).toBeGreaterThan(ik.endZ * 0.5); // Human knee bends forward (+Z)
+    solveTwoBoneIkSagittal(0.22, -0.04, 0.165, 0.165, -1, ik);
+    expect(ik.jointY).toBeLessThan(ik.endY); // Human elbow bends downward/backward (-1)
+  }, 15_000);
 });

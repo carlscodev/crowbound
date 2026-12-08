@@ -50,7 +50,8 @@ declare global {
       moveBuilding: (buildingId: number, wx: number, wy: number) => void;
       demolishAt: (wx: number, wy: number, buildingId?: number) => void;
       sculptTerrain: (mode: SculptMode, wx: number, wy: number, radius?: number) => void;
-      foundVillage: (wx: number, wy: number) => void;
+      foundVillage: (wx?: number, wy?: number) => void;
+      guidePioneers: (wx: number, wy: number) => void;
       cycleWeather: () => void;
       toggleBuildDock: () => void;
     };
@@ -133,6 +134,38 @@ async function boot(): Promise<void> {
         }
         if (activeTool === 'build_house') {
           postWorker({ type: 'placeBuilding', kind: BuildingKind.House, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_granary') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Granary, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_lumber') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.LumberYard, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_farm') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.WheatFarm, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_windmill') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Windmill, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_well') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Well, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_tavern') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Tavern, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_bridge') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Bridge, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_tower') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Watchtower, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
           return;
         }
         if (activeTool === 'build_wall') {
@@ -224,7 +257,12 @@ async function boot(): Promise<void> {
         latestSnapshot,
       );
       if (!picked) {
-        postWorker({ type: 'spawnWaterSplash', worldX: wpos.wx, worldY: wpos.wy, strength: 1.35 });
+        if (!latestSnapshot.founded) {
+          // Pre-founding Pioneer Expedition: tapping terrain guides the 2 couples & supply wagon there!
+          postWorker({ type: 'guidePioneers', worldX: wpos.wx, worldY: wpos.wy });
+        } else {
+          postWorker({ type: 'spawnWaterSplash', worldX: wpos.wx, worldY: wpos.wy, strength: 1.35 });
+        }
       }
       selection = picked;
       inspectSheet.setTarget(picked, latestSnapshot);
@@ -291,6 +329,12 @@ async function boot(): Promise<void> {
     onSelectWallLevel: () => {},
     onCycleWeather: () => {
       postWorker({ type: 'cycleWeather' });
+    },
+    onFoundHere: () => {
+      postWorker({ type: 'foundVillage' });
+      activeTool = 'explore';
+      buildBar.openWithTool('build_house');
+      hud.setBuildActive(true);
     },
     onClose: () => {
       activeTool = 'explore';
@@ -425,7 +469,7 @@ async function boot(): Promise<void> {
     if (msg.type === 'snapshot') {
       latestSnapshot = msg.snapshot;
       hud.update(msg.snapshot);
-      buildBar.updateWeather(msg.snapshot);
+      buildBar.updateSnapshot(msg.snapshot);
       if (selection) inspectSheet.render(msg.snapshot);
       if (kingdomDrawer.isOpen()) kingdomDrawer.update(msg.snapshot);
       const rainInt = Math.max(0, (msg.snapshot.weatherIntensity - 0.42) / 0.58);
@@ -571,7 +615,12 @@ async function boot(): Promise<void> {
     },
     foundVillage: (wx, wy) => {
       postWorker({ type: 'foundVillage', worldX: wx, worldY: wy });
-      camera.recenterOn(Math.round(wx), Math.round(wy));
+      if (wx !== undefined && wy !== undefined) {
+        camera.recenterOn(Math.round(wx), Math.round(wy));
+      }
+    },
+    guidePioneers: (wx, wy) => {
+      postWorker({ type: 'guidePioneers', worldX: wx, worldY: wy });
     },
     cycleWeather: () => {
       postWorker({ type: 'cycleWeather' });

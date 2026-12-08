@@ -40,8 +40,9 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
   try {
     switch (msg.type) {
       case 'init': {
-        engine = new SimEngine(msg.seed);
-        if (msg.savedState) {
+        engine = new SimEngine(msg.seed, 'pioneer');
+        // Load saved world only if it belongs to the new Pioneer Zero-to-Kingdom schema
+        if (msg.savedState && msg.savedState.pioneerSchemaVersion === 4) {
           engine.deserialize(msg.savedState);
         }
         startLoop();
@@ -119,6 +120,12 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         engine.spawnWaterSplash(msg.worldX, msg.worldY, msg.strength);
         break;
       }
+      case 'guidePioneers': {
+        if (!engine) break;
+        engine.guidePioneers(msg.worldX, msg.worldY);
+        sendSnapshot();
+        break;
+      }
       case 'foundVillage': {
         if (!engine) break;
         engine.foundVillage(msg.worldX, msg.worldY);
@@ -184,7 +191,7 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         break;
       }
       case 'resetWorld': {
-        engine = new SimEngine(msg.seed);
+        engine = new SimEngine(msg.seed, 'pioneer');
         sendSnapshot();
         break;
       }

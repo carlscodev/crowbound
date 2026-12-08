@@ -249,6 +249,9 @@ export interface WorldSnapshot {
   season: number; // 0..3
   speed: number; // 0, 1, 2, 4
   settlementName: string;
+  founded: boolean;
+  pioneerTargetX: number;
+  pioneerTargetY: number;
   settlementX: number;
   settlementY: number;
   weather: WeatherKind;
@@ -342,6 +345,10 @@ export interface SerializedSimState {
   nextRaidTick?: number;
   settlementX?: number;
   settlementY?: number;
+  founded?: boolean;
+  pioneerTargetX?: number;
+  pioneerTargetY?: number;
+  pioneerSchemaVersion?: number;
   weather?: WeatherKind;
   weatherTimer?: number;
   weatherIntensity?: number;
@@ -377,7 +384,8 @@ export type WorkerInMessage =
   | { type: 'launchMineExpedition' }
   | { type: 'triggerRaidTest' }
   | { type: 'spawnWaterSplash'; worldX: number; worldY: number; strength: number }
-  | { type: 'foundVillage'; worldX: number; worldY: number }
+  | { type: 'guidePioneers'; worldX: number; worldY: number }
+  | { type: 'foundVillage'; worldX?: number; worldY?: number }
   | { type: 'placeBuilding'; kind: BuildingKind; worldX: number; worldY: number; level?: number }
   | { type: 'moveBuilding'; buildingId: number; worldX: number; worldY: number }
   | { type: 'upgradeBuilding'; buildingId: number }
