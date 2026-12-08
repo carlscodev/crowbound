@@ -65,6 +65,10 @@ export class FrameMetrics {
     return slice[idx] ?? 16.67;
   }
 
+  isBlurDegraded(): boolean {
+    return this.blurDegraded;
+  }
+
   getSnapshot(): FrameTelemetrySnapshot {
     const p50 = this.computePercentile(0.5);
     const p95 = this.computePercentile(0.95);

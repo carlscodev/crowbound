@@ -2,33 +2,28 @@ import * as THREE from 'three';
 import { hashCoords } from '../core/rng.ts';
 import type { WorldSnapshot } from '../core/types.ts';
 import { riverSignedDistance } from '../world/noise.ts';
-import {
-  WATER_LEVEL,
-  getTerrainEditsVersion,
-  sampleTerrainHeight,
-} from './geometryKit.ts';
+import { WATER_LEVEL, getTerrainEditsVersion } from './geometryKit.ts';
 
-const MAX_GRASS_TUFTS = 3400;
 const DUMMY = new THREE.Object3D();
 const COL = new THREE.Color();
 
 function buildGrassTuftGeometry(): THREE.BufferGeometry {
   // 3 intersecting tapered 3D grass blades with explicit double-sided winding and upward normals
-  // (avoids DoubleSide gl_FrontFacing normal inversion that turns back-facing blades black!)
+  // (zero DoubleSide normal flip -> bright velvety green from every camera angle!)
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
 
-  const rootCol = new THREE.Color(0x488235);
-  const tipCol = new THREE.Color(0x9be05a);
+  const rootCol = new THREE.Color(0x4b8736);
+  const tipCol = new THREE.Color(0x9ee35d);
 
   const angles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
   for (let i = 0; i < 3; i++) {
     const a = angles[i]!;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    const w = 0.085;
-    const h = 0.24 + (i % 2) * 0.08;
+    const w = 0.088;
+    const h = 0.25 + (i % 2) * 0.08;
     const leanX = sa * 0.065;
     const leanZ = -ca * 0.065;
 
@@ -37,7 +32,6 @@ function buildGrassTuftGeometry(): THREE.BufferGeometry {
     const x1 = ca * w;
     const z1 = sa * w;
 
-    // Front face (CCW) + Back face (reversed winding), BOTH with upward sunlit normal (0, 1, 0)
     positions.push(
       x0, 0, z0,
       x1, 0, z1,
@@ -68,12 +62,16 @@ function buildGrassTuftGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Real 3D Lush Green Grass Field & Wildflowers (ONLY 1 GPU DRAW CALL for 2,600 tufts!):
- * - GPU vertex-shader wind ripple responds live to windSpeed & windAngle (gentle breeze -> raging storm!)
- * - Automatically clears around buildings, footpaths, water, sandbanks & alpine rock peaks.
+ * Ultra-fast 1-draw-call 3D Lush Green Grass Field & Wildflowers:
+ * - Fast MeshLambertMaterial (zero PBR / shadow-lookup overhead!)
+ * - GPU vertex-shader wind ripples responding live to windSpeed & windAngle
+ * - Adaptive density (1,150 tufts mobile / 1,850 desktop) using O(1) terrain height lookup.
  */
 export class GrassField3D {
   readonly mesh: THREE.InstancedMesh;
+  private readonly maxTufts: number;
+  private readonly span: number;
+  private readonly tuftsPerTile: number;
   private readonly windUniforms = {
     uTime: { value: 0 },
     uWindSpeed: { value: 0.6 },
@@ -81,12 +79,14 @@ export class GrassField3D {
   };
   private lastKey = '';
 
-  constructor() {
+  constructor(isMobile: boolean) {
+    this.maxTufts = isMobile ? 1150 : 1850;
+    this.span = isMobile ? 16 : 19;
+    this.tuftsPerTile = isMobile ? 2 : 2;
+
     const geo = buildGrassTuftGeometry();
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshLambertMaterial({
       vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.0,
       side: THREE.FrontSide,
     });
 
@@ -117,20 +117,26 @@ export class GrassField3D {
         );
     };
 
-    this.mesh = new THREE.InstancedMesh(geo, mat, MAX_GRASS_TUFTS);
+    this.mesh = new THREE.InstancedMesh(geo, mat, this.maxTufts);
     this.mesh.castShadow = false;
-    this.mesh.receiveShadow = true;
+    this.mesh.receiveShadow = false;
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
   }
 
-  update(focusX: number, focusZ: number, snapshot: WorldSnapshot, elapsedSec: number): void {
+  update(
+    focusX: number,
+    focusZ: number,
+    snapshot: WorldSnapshot,
+    elapsedSec: number,
+    heightSampler: (wx: number, wz: number) => number,
+  ): void {
     this.windUniforms.uTime.value = elapsedSec;
     this.windUniforms.uWindSpeed.value = snapshot.windSpeed;
     this.windUniforms.uWindDir.value.set(Math.cos(snapshot.windAngle), Math.sin(snapshot.windAngle));
 
-    const snapX = Math.round(focusX / 4) * 4;
-    const snapZ = Math.round(focusZ / 4) * 4;
+    const snapX = Math.round(focusX / 6) * 6;
+    const snapZ = Math.round(focusZ / 6) * 6;
     const editVer = getTerrainEditsVersion();
     const key = `${snapshot.seed}:${snapshot.season}:${snapX},${snapZ}:${snapshot.buildings.length}:e${editVer}`;
     if (key === this.lastKey) return;
@@ -139,7 +145,6 @@ export class GrassField3D {
     const seed = snapshot.seed;
     const season = snapshot.season;
 
-    // Fast path lookup so grass doesn't poke through heavily worn footpaths
     const fpSet = new Set<number>();
     for (const fp of snapshot.footpaths) {
       if (fp.wear >= 25) {
@@ -147,41 +152,41 @@ export class GrassField3D {
       }
     }
 
+    // Spatial cell hash of buildings for O(1) footprint skip instead of O(tufts * buildings)!
+    const bldCells = new Set<number>();
+    for (const b of snapshot.buildings) {
+      const bx = Math.round(b.x);
+      const bz = Math.round(b.y);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          bldCells.add(((bx + dx + 1024) << 12) | (bz + dz + 1024));
+        }
+      }
+    }
+
     let count = 0;
-    const span = 22;
+    const span = this.span;
 
-    for (let gz = snapZ - span; gz <= snapZ + span && count < MAX_GRASS_TUFTS; gz++) {
-      for (let gx = snapX - span; gx <= snapX + span && count < MAX_GRASS_TUFTS; gx++) {
-        if (fpSet.has(((gx + 1024) << 12) | (gz + 1024))) continue;
+    for (let gz = snapZ - span; gz <= snapZ + span && count < this.maxTufts; gz++) {
+      for (let gx = snapX - span; gx <= snapX + span && count < this.maxTufts; gx++) {
+        const cellKey = ((gx + 1024) << 12) | (gz + 1024);
+        if (fpSet.has(cellKey) || bldCells.has(cellKey)) continue;
 
-        // Place 3 deterministic lush tufts per grassy meadow tile
-        for (let k = 0; k < 3 && count < MAX_GRASS_TUFTS; k++) {
+        for (let k = 0; k < this.tuftsPerTile && count < this.maxTufts; k++) {
           const h = hashCoords(seed ^ 0x62a9d9ed, gx * 3 + k, gz * 5 - k, 19);
           const ox = ((h & 0xff) / 255) - 0.5;
           const oz = (((h >>> 8) & 0xff) / 255) - 0.5;
           const wx = gx + 0.5 + ox * 0.88;
           const wz = gz + 0.5 + oz * 0.88;
 
+          const y = heightSampler(wx, wz);
+          if (y < WATER_LEVEL + 0.05 || y > 1.42) continue;
+
           const distOrig = Math.hypot(wx, wz);
           const rDist = distOrig < 8.4 ? Math.max(riverSignedDistance(seed, wx, wz), 1.4) : riverSignedDistance(seed, wx, wz);
-          if (rDist < 0.95) continue; // Keep sandy beaches & riverbeds clean
+          if (rDist < 0.95) continue;
 
-          const y = sampleTerrainHeight(seed, wx, wz);
-          if (y < WATER_LEVEL + 0.04 || y > 1.42) continue;
-
-          // Skip building footprints cleanly
-          let insideBld = false;
-          for (const b of snapshot.buildings) {
-            const dx = wx - b.x;
-            const dz = wz - b.y;
-            if (dx * dx + dz * dz < 1.35) {
-              insideBld = true;
-              break;
-            }
-          }
-          if (insideBld) continue;
-
-          const scale = 0.78 + (((h >>> 16) & 0xff) / 255) * 0.55;
+          const scale = 0.82 + (((h >>> 16) & 0xff) / 255) * 0.52;
           const rotY = (((h >>> 24) & 0xff) / 255) * Math.PI * 2;
 
           DUMMY.position.set(wx, y - 0.02, wz);
@@ -190,18 +195,17 @@ export class GrassField3D {
           DUMMY.updateMatrix();
           this.mesh.setMatrixAt(count, DUMMY.matrix);
 
-          // Rich meadow green tint variation + occasional golden/crimson meadow wildflower tips
           const flowerRoll = (h >>> 4) & 0x1f;
           if (season === 3) {
             COL.setHex(0xb6c6bd);
           } else if (season === 2) {
             COL.setHex(flowerRoll < 4 ? 0xd9a84e : 0xa59a4a);
           } else if (flowerRoll === 0) {
-            COL.setHex(0xe8d05a); // Sunlit dandelion
+            COL.setHex(0xead25d);
           } else if (flowerRoll === 1) {
-            COL.setHex(0xd96868); // Wild poppy
+            COL.setHex(0xdc6b6b);
           } else {
-            const shade = 0.86 + (((h >>> 12) & 0x3f) / 63) * 0.28;
+            const shade = 0.88 + (((h >>> 12) & 0x3f) / 63) * 0.24;
             COL.setRGB(shade * 0.92, shade * 1.05, shade * 0.88);
           }
           this.mesh.setColorAt(count, COL);

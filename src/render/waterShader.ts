@@ -125,7 +125,7 @@ void main() {
       if (age < 0.0 || age > 3.8 || rp.w <= 0.01) continue;
       vec2 delta = wp - rp.xy;
       float d2 = dot(delta, delta);
-      if (d2 > 20.25) continue;
+      if (d2 > 14.0) continue;
       float dist = sqrt(d2);
       float wf = age * 1.55;
       float ring = exp(-pow((dist - wf) * 2.5, 2.0));
@@ -181,8 +181,8 @@ void main() {
   col = mix(col, uSkyColor * mix(1.15, 0.85, uNightFactor), fresnel * 0.58);
   col += uSunColor * spec * mix(0.85, 0.45, uNightFactor);
 
-  // Organic shoreline foam & physical splash ripple foam rings
-  float foamNoise = fbm2(sp * 2.3 - flowDir * uTime * 0.36);
+  // Organic shoreline foam & physical splash ripple foam rings (reuses nA/nB -> zero extra fbm!)
+  float foamNoise = nA * 0.6 + nB * 0.4;
   float edgeFoam = (1.0 - smoothstep(0.02, 0.26 + foamNoise * 0.14, shoreDist));
   float shoreBand = smoothstep(0.34, 0.78, edgeFoam + foamNoise * 0.22) * (1.0 - smoothstep(0.18, 0.42, shoreDist));
 

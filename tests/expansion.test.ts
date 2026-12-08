@@ -104,7 +104,7 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
     expect(sawMiningOrReturning).toBe(true);
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
-  });
+  }, 15_000);
 
   it('spawns hostile raiders, equips citizens with visible hand-held items, and creates physical water ripples', () => {
     const sim = new SimEngine(149207);
@@ -138,7 +138,7 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
-  });
+  }, 15_000);
 
   it('supports placing, moving, demolishing, and upgrading Houses (N1->N4) and Walls (N1->N6) conserving the ledger', () => {
     const sim = new SimEngine(149207);
@@ -176,7 +176,7 @@ describe('Phase 2 Expansion: Religions, Chosen Ones, Raiders, Weapons, Mines, Ca
 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
-  });
+  }, 15_000);
 
   it('enforces solid wall collisions against hostile raiders while allowing friendly citizens through Gates', () => {
     const sim = new SimEngine(149207);

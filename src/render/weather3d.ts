@@ -3,10 +3,14 @@ import { type ArchitectTool } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
 import { sampleTerrainHeight } from './geometryKit.ts';
 
-const CLOUD_COUNT = 18;
-const RAIN_COUNT = 420;
+const CLOUD_COUNT = 14;
+const RAIN_COUNT_DESKTOP = 300;
+const RAIN_COUNT_MOBILE = 200;
 const DUMMY = new THREE.Object3D();
 const COL = new THREE.Color();
+const C_CLOUD_TWILIGHT = new THREE.Color(0xf7b28a);
+const C_CLOUD_STORM = new THREE.Color(0x5b6778);
+const C_CLOUD_NIGHT = new THREE.Color(0x1f283b);
 
 /**
  * Atmospheric 3D Weather & Architect Preview System:
@@ -25,8 +29,10 @@ export class WeatherAndPreview3D {
   private readonly previewMesh: THREE.Mesh;
 
   private readonly rainSeeds: Float32Array;
+  private readonly maxRain: number;
 
-  constructor() {
+  constructor(isMobile = false) {
+    this.maxRain = isMobile ? RAIN_COUNT_MOBILE : RAIN_COUNT_DESKTOP;
     this.cloudMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
       transparent: true,
@@ -34,7 +40,7 @@ export class WeatherAndPreview3D {
       depthWrite: false,
       flatShading: true,
     });
-    const cloudGeo = new THREE.DodecahedronGeometry(1.0, 1);
+    const cloudGeo = new THREE.DodecahedronGeometry(1.0, 0);
     cloudGeo.scale(1.8, 0.52, 1.25);
     this.cloudMesh = new THREE.InstancedMesh(cloudGeo, this.cloudMat, CLOUD_COUNT);
     this.cloudMesh.castShadow = false;
@@ -49,22 +55,22 @@ export class WeatherAndPreview3D {
       depthWrite: false,
     });
     const dropGeo = new THREE.BoxGeometry(0.044, 1.25, 0.044);
-    this.rainMesh = new THREE.InstancedMesh(dropGeo, this.rainMat, RAIN_COUNT);
+    this.rainMesh = new THREE.InstancedMesh(dropGeo, this.rainMat, this.maxRain);
     this.rainMesh.castShadow = false;
     this.rainMesh.receiveShadow = false;
     this.rainMesh.visible = false;
     this.rainMesh.frustumCulled = false;
     this.group.add(this.rainMesh);
 
-    this.rainSeeds = new Float32Array(RAIN_COUNT * 3);
+    this.rainSeeds = new Float32Array(this.maxRain * 3);
     let h = 133791;
-    for (let i = 0; i < RAIN_COUNT; i++) {
+    for (let i = 0; i < this.maxRain; i++) {
       h = (h * 1664525 + 1013904223) >>> 0;
-      this.rainSeeds[i * 3] = ((h & 0xffff) / 65535 - 0.5) * 44;
+      this.rainSeeds[i * 3] = ((h & 0xffff) / 65535 - 0.5) * 40;
       h = (h * 1664525 + 1013904223) >>> 0;
       this.rainSeeds[i * 3 + 1] = ((h & 0xffff) / 65535) * 18;
       h = (h * 1664525 + 1013904223) >>> 0;
-      this.rainSeeds[i * 3 + 2] = ((h & 0xffff) / 65535 - 0.5) * 44;
+      this.rainSeeds[i * 3 + 2] = ((h & 0xffff) / 65535 - 0.5) * 40;
     }
 
     this.previewMat = new THREE.MeshBasicMaterial({
@@ -89,18 +95,19 @@ export class WeatherAndPreview3D {
     elapsedSec: number,
     activeTool: ArchitectTool,
     hoverWorld: { wx: number; wz: number } | null,
+    heightSampler: (wx: number, wz: number) => number = (x, z) => sampleTerrainHeight(snapshot.seed, x, z),
   ): void {
     const wxDir = Math.cos(snapshot.windAngle);
     const wzDir = Math.sin(snapshot.windAngle);
     const wInt = snapshot.weatherIntensity;
 
-    // 1. Drifting high-altitude 3D clouds reacting to wind & storm buildup
+    // 1. Drifting high-altitude 3D clouds reacting to wind & storm buildup (zero allocations!)
     const t = ((snapshot.dayTime % 1) + 1) % 1;
     const isTwilight = (t > 0.21 && t < 0.34) || (t > 0.68 && t < 0.84);
     COL.setHex(0xffffff);
-    if (isTwilight) COL.lerp(new THREE.Color(0xf7b28a), 0.55);
-    COL.lerp(new THREE.Color(0x5b6778), wInt * 0.72);
-    COL.lerp(new THREE.Color(0x1f283b), nightFactor * 0.85);
+    if (isTwilight) COL.lerp(C_CLOUD_TWILIGHT, 0.55);
+    COL.lerp(C_CLOUD_STORM, wInt * 0.72);
+    COL.lerp(C_CLOUD_NIGHT, nightFactor * 0.85);
     this.cloudMat.color.copy(COL);
     this.cloudMat.opacity = Math.min(0.92, 0.32 + wInt * 0.54);
 
@@ -127,7 +134,7 @@ export class WeatherAndPreview3D {
     // 2. Gravity-driven slanted 3D falling rain streaks (ONLY visible when raining/storming!)
     const rainStrength = Math.max(0, (wInt - 0.36) / 0.64);
     if (rainStrength > 0.03) {
-      const activeDrops = Math.max(160, Math.floor(RAIN_COUNT * rainStrength));
+      const activeDrops = Math.max(110, Math.floor(this.maxRain * rainStrength));
       const slantX = wxDir * snapshot.windSpeed * 0.16;
       const slantZ = wzDir * snapshot.windSpeed * 0.16;
       const fallSpeed = 22 + snapshot.windSpeed * 4;
@@ -159,7 +166,7 @@ export class WeatherAndPreview3D {
       const isGridSnap = activeTool === 'build_wall' || activeTool === 'build_gate';
       const px = isGridSnap ? Math.round(hoverWorld.wx) : hoverWorld.wx;
       const pz = isGridSnap ? Math.round(hoverWorld.wz) : hoverWorld.wz;
-      const py = sampleTerrainHeight(snapshot.seed, px, pz) + 0.09;
+      const py = heightSampler(px, pz) + 0.09;
 
       const isSculpt =
         activeTool === 'sculpt_flatten' || activeTool === 'sculpt_raise' || activeTool === 'sculpt_lower';

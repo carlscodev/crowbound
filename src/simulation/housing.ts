@@ -402,18 +402,30 @@ export function tryRepairOrAddPalisadeSegment(
     return false;
   }
 
-  // Look for a walkable gap on the ring
-  const slots = Math.max(20, Math.round(radius * 2.5));
-  for (let i = 0; i < slots; i++) {
-    const ang = (i / slots) * Math.PI * 2;
-    const wx = Math.round(Math.cos(ang) * radius) + 0.5;
-    const wy = Math.round(Math.sin(ang) * radius) + 0.5;
-    if (!chunks.isWalkable(wx, wy, tick)) continue;
+  // Look for a walkable gap on the exact 4-connected integer perimeter rectangle (ZERO floating isolated posts!)
+  const r = Math.max(7, Math.round(radius));
+  const coords: Array<{ x: number; y: number }> = [];
+  for (let x = -r; x <= r; x++) {
+    if (x !== 0) {
+      coords.push({ x, y: -r });
+      coords.push({ x, y: r });
+    }
+  }
+  for (let y = -r + 1; y <= r - 1; y++) {
+    if (y !== 0) {
+      coords.push({ x: -r, y });
+      coords.push({ x: r, y });
+    }
+  }
+
+  for (let i = 0; i < coords.length; i++) {
+    const pt = coords[i]!;
+    if (!chunks.isWalkable(pt.x, pt.y, tick)) continue;
 
     let occupied = false;
     for (let b = 0; b < ecs.buildingCount; b++) {
       if ((ecs.bldActive[b] ?? 0) === 0) continue;
-      if (Math.hypot(wx - (ecs.bldX[b] ?? 0), wy - (ecs.bldY[b] ?? 0)) < 1.35) {
+      if (Math.hypot(pt.x - (ecs.bldX[b] ?? 0), pt.y - (ecs.bldY[b] ?? 0)) < 0.72) {
         occupied = true;
         break;
       }
@@ -423,9 +435,10 @@ export function tryRepairOrAddPalisadeSegment(
       ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', ResourceId.Piedra, PALISADE_COST_STONE, tick, 'Base de empalizada');
       ecs.spawnBuilding({
         kind: BuildingKind.Palisade,
-        x: wx,
-        y: wy,
+        x: pt.x,
+        y: pt.y,
         stage: 0,
+        level: 1,
         ownerId: -1,
         insidePerimeter: true,
         variant: i % 2,

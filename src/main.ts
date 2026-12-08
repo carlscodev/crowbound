@@ -482,9 +482,9 @@ async function boot(): Promise<void> {
       camera,
       selection,
       (now - startNow) / 1000,
+      dtSec,
       activeTool,
       hoverWorld,
-      !metrics.getSnapshot().blurDegraded,
     );
 
     const entityCount = latestSnapshot
@@ -505,10 +505,10 @@ async function boot(): Promise<void> {
       latestSnapshot?.cachedChunks ?? 0,
     );
 
-    const tele = metrics.getSnapshot();
-    document.body.classList.toggle('no-blur', tele.blurDegraded);
+    document.body.classList.toggle('no-blur', metrics.isBlurDegraded());
 
     if (qaEl && ++qaFrameTick % 12 === 0) {
+      const tele = metrics.getSnapshot();
       qaEl.textContent = `3D | FPS ${tele.fps} | p50 ${tele.p50FrameMs}ms | p95 ${tele.p95FrameMs}ms | DC ${tele.drawCalls} | ENT ${tele.activeEntities} | TICK ${tele.tickMs}ms`;
     }
   };

@@ -116,10 +116,24 @@ body {
 }
 
 .no-blur .hud-capsule,
+.no-blur .hud-corner-btn,
+.no-blur .build-dock,
 .no-blur .bottom-sheet {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  background: var(--bg-card);
+  background: rgba(12, 13, 16, 0.92);
+}
+
+@media (pointer: coarse), (max-width: 860px) {
+  .hud-capsule,
+  .hud-corner-btn,
+  .build-dock,
+  .bottom-sheet,
+  .hud-popover {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(12, 13, 16, 0.90);
+  }
 }
 
 .hud-capsule-btn {
@@ -288,8 +302,9 @@ body {
 }
 
 .res-cell-name {
-  font-size: 11px;
-  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
 }
 
 /* Minimal bottom corner thumb buttons (48 x 48 px) */
@@ -414,13 +429,18 @@ body {
   display: flex;
   gap: 6px;
   overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  padding-bottom: 4px;
 }
 
-.wall-tier-row::-webkit-scrollbar,
-.build-chip-strip::-webkit-scrollbar {
-  display: none;
+@media (min-width: 640px) {
+  .build-chip-strip {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-bottom: 0;
+  }
 }
 
 .build-chip,

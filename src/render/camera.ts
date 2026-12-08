@@ -206,9 +206,14 @@ export class DioramaCamera {
     this.distance = Math.max(this.minDistance, Math.min(this.maxDistance, this.distance * factor));
   };
 
+  private lastAspect = 0;
+
   setAspect(width: number, height: number): void {
     if (height <= 0) return;
-    this.threeCamera.aspect = width / height;
+    const next = width / height;
+    if (Math.abs(next - this.lastAspect) < 0.0005) return;
+    this.lastAspect = next;
+    this.threeCamera.aspect = next;
     this.threeCamera.updateProjectionMatrix();
   }
 

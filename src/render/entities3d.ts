@@ -19,6 +19,26 @@ import {
 const DUMMY = new THREE.Object3D();
 const COL = new THREE.Color();
 
+function createRadialGlowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 1, size * 0.5, size * 0.5, size * 0.5);
+    grad.addColorStop(0.0, 'rgba(255, 232, 166, 0.92)');
+    grad.addColorStop(0.28, 'rgba(255, 168, 72, 0.48)');
+    grad.addColorStop(0.68, 'rgba(255, 120, 38, 0.14)');
+    grad.addColorStop(1.0, 'rgba(255, 90, 20, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 const ROLE_COLORS: Record<RoleId, number> = {
   [RoleId.Alcalde]: 0x355885,
   [RoleId.Guardia]: 0x3e6b54,
@@ -209,10 +229,11 @@ function buildTorchGeo(): THREE.BufferGeometry {
 export class LivingEntities3D {
   readonly group = new THREE.Group();
 
-  private readonly stdMat: THREE.MeshStandardMaterial;
-  private readonly whiteStdMat: THREE.MeshStandardMaterial;
+  private readonly stdMat: THREE.MeshLambertMaterial;
+  private readonly whiteStdMat: THREE.MeshLambertMaterial;
   private readonly flameOuterMat: THREE.MeshBasicMaterial;
   private readonly flameCoreMat: THREE.MeshBasicMaterial;
+  private readonly glowHaloMat: THREE.MeshBasicMaterial;
   private readonly smokeMat: THREE.MeshBasicMaterial;
   private readonly haloMat: THREE.MeshBasicMaterial;
   private readonly shockMat: THREE.MeshBasicMaterial;
@@ -240,9 +261,10 @@ export class LivingEntities3D {
   private readonly wheelMesh: THREE.InstancedMesh;
   private readonly cargoOreMesh: THREE.InstancedMesh;
 
-  // 3D Volumetric Fire, Smoke, Arrows, Chosen Aura Halos & Power Shockwaves
+  // 3D Volumetric Fire, Additive Glow Halos, Smoke, Arrows, Chosen Aura Halos & Power Shockwaves
   private readonly flameOuterMesh: THREE.InstancedMesh;
   private readonly flameCoreMesh: THREE.InstancedMesh;
+  private readonly glowHaloMesh: THREE.InstancedMesh;
   private readonly emberMesh: THREE.InstancedMesh;
   private readonly smokeMesh: THREE.InstancedMesh;
   private readonly arrowMesh: THREE.InstancedMesh;
@@ -251,19 +273,13 @@ export class LivingEntities3D {
 
   private readonly prevPos = new Map<string, { x: number; z: number; yaw: number }>();
 
-  constructor(grainTexture: THREE.Texture) {
-    this.stdMat = new THREE.MeshStandardMaterial({
+  constructor(_grainTexture: THREE.Texture) {
+    this.stdMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
-      roughness: 0.78,
-      metalness: 0.08,
-      bumpMap: grainTexture,
-      bumpScale: 0.015,
     });
 
-    this.whiteStdMat = new THREE.MeshStandardMaterial({
+    this.whiteStdMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
-      roughness: 0.74,
-      metalness: 0.12,
     });
 
     this.flameOuterMat = new THREE.MeshBasicMaterial({
@@ -280,6 +296,16 @@ export class LivingEntities3D {
       opacity: 0.94,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+    });
+
+    this.glowHaloMat = new THREE.MeshBasicMaterial({
+      map: createRadialGlowTexture(),
+      color: 0xffb85c,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     });
 
     this.smokeMat = new THREE.MeshBasicMaterial({
@@ -347,44 +373,66 @@ export class LivingEntities3D {
 
     this.flameOuterMesh = addInst(new THREE.OctahedronGeometry(0.16, 0), this.flameOuterMat, 96, false, false);
     this.flameCoreMesh = addInst(new THREE.OctahedronGeometry(0.095, 0), this.flameCoreMat, 96, false, false);
-    this.emberMesh = addInst(new THREE.OctahedronGeometry(0.042, 0), this.flameCoreMat, 160, false, false);
-    this.smokeMesh = addInst(new THREE.IcosahedronGeometry(0.19, 0), this.smokeMat, 72, false, false);
+    this.glowHaloMesh = addInst(new THREE.PlaneGeometry(1.0, 1.0), this.glowHaloMat, 96, false, false);
+    this.emberMesh = addInst(new THREE.OctahedronGeometry(0.042, 0), this.flameCoreMat, 128, false, false);
+    this.smokeMesh = addInst(new THREE.IcosahedronGeometry(0.19, 0), this.smokeMat, 64, false, false);
     this.arrowMesh = addInst(buildArrowGeo(), this.stdMat, 32, false, false);
     this.haloMesh = addInst(new THREE.RingGeometry(0.36, 0.48, 24), this.haloMat, 16, false, false);
-    this.shockMesh = addInst(new THREE.SphereGeometry(1.0, 16, 12), this.shockMat, 16, false, false);
+    this.shockMesh = addInst(new THREE.SphereGeometry(1.0, 12, 10), this.shockMat, 16, false, false);
   }
 
-  private resolveYaw(key: string, x: number, z: number, fallbackFacing: number): number {
+  /**
+   * Smoothly interpolates rendered 3D position & facing yaw at full 60 FPS between 10 Hz worker snapshots
+   * (eliminating 10 Hz visual steppiness while staying strictly deterministic in the simulation worker!).
+   */
+  private resolvePose(
+    key: string,
+    targetX: number,
+    targetZ: number,
+    fallbackFacing: number,
+    dtSec: number,
+  ): { x: number; z: number; yaw: number } {
     const prev = this.prevPos.get(key);
     if (!prev) {
       const y0 = fallbackFacing >= 0 ? Math.PI * 0.4 : -Math.PI * 0.4;
-      this.prevPos.set(key, { x, z, yaw: y0 });
-      return y0;
+      const entry = { x: targetX, z: targetZ, yaw: y0 };
+      this.prevPos.set(key, entry);
+      return entry;
     }
-    const dx = x - prev.x;
-    const dz = z - prev.z;
-    let yaw = prev.yaw;
-    if (dx * dx + dz * dz > 0.00015) {
+    const dx = targetX - prev.x;
+    const dz = targetZ - prev.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > 12.25) {
+      // Teleport / village founding snap
+      prev.x = targetX;
+      prev.z = targetZ;
+    } else {
+      const alpha = Math.min(1, Math.max(0.12, dtSec * 14));
+      prev.x += dx * alpha;
+      prev.z += dz * alpha;
+    }
+    if (distSq > 0.00025) {
       const target = Math.atan2(dx, dz);
-      let diff = target - yaw;
+      let diff = target - prev.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      yaw += diff * 0.25;
+      prev.yaw += diff * Math.min(1, Math.max(0.16, dtSec * 12));
     }
-    prev.x = x;
-    prev.z = z;
-    prev.yaw = yaw;
-    return yaw;
+    return prev;
   }
 
   update(
     snapshot: WorldSnapshot,
     selection: SelectionTarget | null,
     elapsedSec: number,
+    dtSec: number,
     nightFactor: number,
+    cameraYaw: number,
+    cameraPitch: number,
     dynamicLightsOut: Array<{ x: number; y: number; z: number; color: number; intensity: number; distance: number }>,
+    heightSampler: (wx: number, wz: number) => number = (x, z) => sampleTerrainHeight(snapshot.seed, x, z),
+    walkHeightSampler: (wx: number, wz: number) => number = (x, z) => sampleWalkHeight(snapshot.seed, x, z),
   ): void {
-    const seed = snapshot.seed;
     let humanCount = 0;
     let limbCount = 0;
     let carryCount = 0;
@@ -392,12 +440,28 @@ export class LivingEntities3D {
     let bowCount = 0;
     let torchCount = 0;
     let flameCount = 0;
+    let glowCount = 0;
     let emberCount = 0;
     let smokeCount = 0;
     let haloCount = 0;
     let shockCount = 0;
 
-    const pushFire = (fx: number, fy: number, fz: number, scale: number, phase: number): void => {
+    this.glowHaloMat.opacity = 0.36 + nightFactor * 0.44;
+
+    const pushGlowHalo = (gx: number, gy: number, gz: number, radius: number, groundPool = false): void => {
+      if (glowCount >= 96) return;
+      DUMMY.position.set(gx, gy, gz);
+      if (groundPool) {
+        DUMMY.rotation.set(-Math.PI * 0.5, 0, 0);
+      } else {
+        DUMMY.rotation.set(-cameraPitch, cameraYaw, 0, 'YXZ');
+      }
+      DUMMY.scale.setScalar(radius);
+      DUMMY.updateMatrix();
+      this.glowHaloMesh.setMatrixAt(glowCount++, DUMMY.matrix);
+    };
+
+    const pushFire = (fx: number, fy: number, fz: number, scale: number, phase: number, groundY?: number): void => {
       if (flameCount >= 96) return;
       const flickA = 0.86 + Math.sin(elapsedSec * 15.0 + phase) * 0.16;
       const flickB = 0.88 + Math.cos(elapsedSec * 19.5 + phase * 1.4) * 0.14;
@@ -415,12 +479,18 @@ export class LivingEntities3D {
       DUMMY.updateMatrix();
       this.flameCoreMesh.setMatrixAt(idx, DUMMY.matrix);
 
+      // Soft warm bloom halo around every flame (1 draw call total — zero UnrealBloomPass lag!)
+      pushGlowHalo(fx, fy + 0.14 * scale, fz, scale * (1.35 + nightFactor * 0.65) * flickA, false);
+      if (groundY !== undefined && nightFactor > 0.18) {
+        pushGlowHalo(fx, groundY + 0.06, fz, scale * 3.4, true);
+      }
+
       // Rising incandescent embers
-      for (let e = 0; e < 2 && emberCount < 160; e++) {
-        const ep = (elapsedSec * 1.1 + phase * 0.37 + e * 0.51) % 1;
-        const ex = fx + Math.sin(ep * 10 + phase + e * 3) * 0.16 * scale;
+      for (let e = 0; e < 1 && emberCount < 128; e++) {
+        const ep = (elapsedSec * 1.1 + phase * 0.37) % 1;
+        const ex = fx + Math.sin(ep * 10 + phase) * 0.16 * scale;
         const ey = fy + 0.18 * scale + ep * 0.95 * scale;
-        const ez = fz + Math.cos(ep * 9 + phase + e * 2) * 0.16 * scale;
+        const ez = fz + Math.cos(ep * 9 + phase) * 0.16 * scale;
         const es = (1 - ep * 0.7) * scale;
         DUMMY.position.set(ex, ey, ez);
         DUMMY.rotation.set(0, ep * 6, 0);
@@ -447,8 +517,11 @@ export class LivingEntities3D {
       isChosen: boolean;
     }): void => {
       if (humanCount >= 96 || limbCount + 4 > 384) return;
-      const gy = sampleWalkHeight(seed, opts.x, opts.z);
-      const yaw = this.resolveYaw(opts.key, opts.x, opts.z, opts.facing);
+      const pose = this.resolvePose(opts.key, opts.x, opts.z, opts.facing, dtSec);
+      const px = pose.x;
+      const pz = pose.z;
+      const yaw = pose.yaw;
+      const gy = walkHeightSampler(px, pz);
       const s = opts.scale;
       const stride = Math.sin(opts.animPhase) * 0.52;
       const bob = Math.abs(Math.sin(opts.animPhase)) * 0.045 * s;
@@ -461,7 +534,7 @@ export class LivingEntities3D {
       const idx = humanCount++;
 
       // Torso
-      DUMMY.position.set(opts.x, gy + 0.44 * s + bob, opts.z);
+      DUMMY.position.set(px, gy + 0.44 * s + bob, pz);
       DUMMY.rotation.set(0, yaw, 0);
       DUMMY.scale.setScalar(s);
       DUMMY.updateMatrix();
@@ -469,7 +542,7 @@ export class LivingEntities3D {
       this.torsoMesh.setColorAt(idx, COL.setHex(opts.bodyColor));
 
       // Head
-      DUMMY.position.set(opts.x, gy + 0.78 * s + bob, opts.z);
+      DUMMY.position.set(px, gy + 0.78 * s + bob, pz);
       DUMMY.rotation.set(0, yaw, 0);
       DUMMY.scale.setScalar(s);
       DUMMY.updateMatrix();
@@ -477,7 +550,7 @@ export class LivingEntities3D {
       this.headMesh.setColorAt(idx, COL.setHex(opts.skinColor));
 
       // Hat / Helmet / Hood / Golden Crown
-      DUMMY.position.set(opts.x, gy + 0.90 * s + bob, opts.z);
+      DUMMY.position.set(px, gy + 0.90 * s + bob, pz);
       DUMMY.rotation.set(0, yaw, 0);
       DUMMY.scale.set(s * (opts.isChosen ? 1.15 : 1.0), s * (opts.isChosen ? 0.72 : 1.0), s * (opts.isChosen ? 1.15 : 1.0));
       DUMMY.updateMatrix();
@@ -491,7 +564,7 @@ export class LivingEntities3D {
       ];
       for (const [side, ang] of legOffsets) {
         const li = limbCount++;
-        DUMMY.position.set(opts.x + rightX * side, gy + 0.16 * s, opts.z + rightZ * side);
+        DUMMY.position.set(px + rightX * side, gy + 0.16 * s, pz + rightZ * side);
         DUMMY.rotation.set(ang, yaw, 0);
         DUMMY.scale.set(s, s * 1.05, s);
         DUMMY.updateMatrix();
@@ -509,7 +582,7 @@ export class LivingEntities3D {
       ];
       for (const [side, ang] of armDefs) {
         const li = limbCount++;
-        DUMMY.position.set(opts.x + rightX * side, gy + 0.48 * s + bob, opts.z + rightZ * side);
+        DUMMY.position.set(px + rightX * side, gy + 0.48 * s + bob, pz + rightZ * side);
         DUMMY.rotation.set(ang, yaw, 0);
         DUMMY.scale.set(s * 0.88, s * 0.96, s * 0.88);
         DUMMY.updateMatrix();
@@ -518,9 +591,9 @@ export class LivingEntities3D {
       }
 
       // Visible 3D Hand-Held Item in Right Hand
-      const handRx = opts.x + rightX * 0.24 * s + sinY * 0.22 * s;
+      const handRx = px + rightX * 0.24 * s + sinY * 0.22 * s;
       const handRy = gy + 0.44 * s + bob + (opts.swing > 0.05 ? Math.sin(opts.swing * Math.PI) * 0.22 : 0);
-      const handRz = opts.z + rightZ * 0.24 * s + cosY * 0.22 * s;
+      const handRz = pz + rightZ * 0.24 * s + cosY * 0.22 * s;
 
       if (opts.heldItem === HeldItemKind.Bow && bowCount < 32) {
         DUMMY.position.set(handRx, handRy + 0.08 * s, handRz);
@@ -555,7 +628,7 @@ export class LivingEntities3D {
                       : 0xa68963;
         const sx = opts.heldItem === HeldItemKind.Wood ? 1.55 : opts.heldItem === HeldItemKind.Fish ? 1.35 : 1.0;
         const sy = opts.heldItem === HeldItemKind.Fish ? 0.55 : 0.95;
-        DUMMY.position.set(opts.x + sinY * 0.24 * s, gy + 0.44 * s + bob, opts.z + cosY * 0.24 * s);
+        DUMMY.position.set(px + sinY * 0.24 * s, gy + 0.44 * s + bob, pz + cosY * 0.24 * s);
         DUMMY.rotation.set(0, yaw, 0);
         DUMMY.scale.set(sx * s, sy * s, 0.9 * s);
         DUMMY.updateMatrix();
@@ -592,23 +665,23 @@ export class LivingEntities3D {
         this.toolWeaponMesh.setColorAt(ti, COL.setHex(tCol));
 
         if (opts.heldItem === HeldItemKind.SacredStaff) {
-          pushFire(handRx, handRy + 0.72 * s, handRz, 0.55, opts.x + opts.z);
+          pushFire(handRx, handRy + 0.72 * s, handRz, 0.55, px + pz);
         }
       }
 
       // Lit Torch held in Left Hand (expeditions, night guards, raiders!)
       if ((opts.hasTorch || opts.heldItem === HeldItemKind.Torch) && torchCount < 48) {
-        const tx = opts.x - rightX * 0.24 * s + sinY * 0.22 * s;
+        const tx = px - rightX * 0.24 * s + sinY * 0.22 * s;
         const ty = gy + 0.52 * s + bob;
-        const tz = opts.z - rightZ * 0.24 * s + cosY * 0.22 * s;
+        const tz = pz - rightZ * 0.24 * s + cosY * 0.22 * s;
         DUMMY.position.set(tx, ty, tz);
         DUMMY.rotation.set(0.22, yaw, 0);
         DUMMY.scale.setScalar(s);
         DUMMY.updateMatrix();
         this.torchItemMesh.setMatrixAt(torchCount++, DUMMY.matrix);
-        pushFire(tx, ty + 0.42 * s, tz, 0.58, opts.x * 2.1 + opts.z);
+        pushFire(tx, ty + 0.42 * s, tz, 0.58, px * 2.1 + pz);
 
-        if (dynamicLightsOut.length < 6) {
+        if (dynamicLightsOut.length < 3) {
           dynamicLightsOut.push({ x: tx, y: ty + 0.55, z: tz, color: 0xff9d42, intensity: 1.9, distance: 6.5 });
         }
       }
@@ -617,15 +690,15 @@ export class LivingEntities3D {
       if (opts.isChosen && haloCount < 16) {
         const hi = haloCount++;
         const pulse = 1.0 + Math.sin(elapsedSec * 3.4) * 0.08;
-        DUMMY.position.set(opts.x, gy + 0.05, opts.z);
+        DUMMY.position.set(px, gy + 0.05, pz);
         DUMMY.rotation.set(-Math.PI * 0.5, 0, elapsedSec * 1.1);
         DUMMY.scale.setScalar(pulse * 1.25);
         DUMMY.updateMatrix();
         this.haloMesh.setMatrixAt(hi, DUMMY.matrix);
         this.haloMesh.setColorAt(hi, COL.setHex(0xffd25a));
 
-        if (dynamicLightsOut.length < 6) {
-          dynamicLightsOut.push({ x: opts.x, y: gy + 1.1, z: opts.z, color: 0xffd268, intensity: 1.8, distance: 7.0 });
+        if (dynamicLightsOut.length < 3) {
+          dynamicLightsOut.push({ x: px, y: gy + 1.1, z: pz, color: 0xffd268, intensity: 1.8, distance: 7.0 });
         }
       }
     };
@@ -695,11 +768,11 @@ export class LivingEntities3D {
     let dogCount = 0;
     let catCount = 0;
     for (const p of snapshot.pets) {
-      const gy = sampleWalkHeight(seed, p.x, p.y);
-      const yaw = this.resolveYaw(`p:${p.id}`, p.x, p.y, p.facing);
+      const pose = this.resolvePose(`p:${p.id}`, p.x, p.y, p.facing, dtSec);
+      const gy = walkHeightSampler(pose.x, pose.z);
       const bounce = Math.abs(Math.sin(p.animPhase)) * 0.04 + (p.alertTicks > 0 ? Math.abs(Math.sin(elapsedSec * 16)) * 0.08 : 0);
-      DUMMY.position.set(p.x, gy + bounce, p.y);
-      DUMMY.rotation.set(0, yaw, 0);
+      DUMMY.position.set(pose.x, gy + bounce, pose.z);
+      DUMMY.rotation.set(0, pose.yaw, 0);
       DUMMY.scale.setScalar(1);
       DUMMY.updateMatrix();
       if (p.species === PetSpecies.Dog && dogCount < 16) {
@@ -714,12 +787,12 @@ export class LivingEntities3D {
     let boarCount = 0;
     let wolfCount = 0;
     for (const w of snapshot.wildlife) {
-      const gy = sampleWalkHeight(seed, w.x, w.y);
-      const yaw = this.resolveYaw(`w:${w.id}`, w.x, w.y, w.facing);
+      const pose = this.resolvePose(`w:${w.id}`, w.x, w.y, w.facing, dtSec);
+      const gy = walkHeightSampler(pose.x, pose.z);
       const bounce = Math.abs(Math.sin(w.animPhase)) * 0.05;
       const drinkTilt = w.drinking ? 0.38 : 0;
-      DUMMY.position.set(w.x, gy + bounce - (w.drinking ? 0.05 : 0), w.y);
-      DUMMY.rotation.set(drinkTilt, yaw, 0);
+      DUMMY.position.set(pose.x, gy + bounce - (w.drinking ? 0.05 : 0), pose.z);
+      DUMMY.rotation.set(drinkTilt, pose.yaw, 0);
       DUMMY.scale.setScalar(1);
       DUMMY.updateMatrix();
       if (w.species === WildlifeSpecies.Deer && deerCount < 32) {
@@ -737,15 +810,18 @@ export class LivingEntities3D {
     let oreCount = 0;
     for (const cart of snapshot.carriages) {
       if (cartCount >= 6) break;
-      const gy = sampleWalkHeight(seed, cart.x, cart.y);
-      const yaw = this.resolveYaw(`cart:${cart.id}`, cart.x, cart.y, cart.facing);
+      const pose = this.resolvePose(`cart:${cart.id}`, cart.x, cart.y, cart.facing, dtSec);
+      const cx = pose.x;
+      const cz = pose.z;
+      const yaw = pose.yaw;
+      const gy = walkHeightSampler(cx, cz);
       const sinY = Math.sin(yaw);
       const cosY = Math.cos(yaw);
       const rightX = cosY;
       const rightZ = -sinY;
 
       // Wagon chassis
-      DUMMY.position.set(cart.x, gy, cart.y);
+      DUMMY.position.set(cx, gy, cz);
       DUMMY.rotation.set(0, yaw, 0);
       DUMMY.scale.setScalar(1);
       DUMMY.updateMatrix();
@@ -753,9 +829,9 @@ export class LivingEntities3D {
 
       // Trotting chestnut draft horse hitched cleanly ahead of the wagon!
       const hBob = Math.abs(Math.sin(cart.horsePhase)) * 0.06;
-      const hx = cart.x + sinY * 1.52;
-      const hz = cart.y + cosY * 1.52;
-      const hy = sampleWalkHeight(seed, hx, hz);
+      const hx = cx + sinY * 1.52;
+      const hz = cz + cosY * 1.52;
+      const hy = walkHeightSampler(hx, hz);
       DUMMY.position.set(hx, hy + hBob, hz);
       DUMMY.rotation.set(Math.sin(cart.horsePhase) * 0.05, yaw, 0);
       DUMMY.scale.setScalar(1);
@@ -772,9 +848,9 @@ export class LivingEntities3D {
       for (const [wxOff, wzOff] of wheelOffsets) {
         if (wheelCount >= 24) break;
         DUMMY.position.set(
-          cart.x + rightX * wxOff + sinY * wzOff,
+          cx + rightX * wxOff + sinY * wzOff,
           gy + 0.27,
-          cart.y + rightZ * wxOff + cosY * wzOff,
+          cz + rightZ * wxOff + cosY * wzOff,
         );
         DUMMY.rotation.set(cart.wheelPhase, yaw, 0);
         DUMMY.scale.setScalar(1);
@@ -788,9 +864,9 @@ export class LivingEntities3D {
         const ox = ((p % 2) - 0.5) * 0.34;
         const oz = (Math.floor(p / 2) - 0.5) * 0.38;
         DUMMY.position.set(
-          cart.x + rightX * ox + sinY * oz,
+          cx + rightX * ox + sinY * oz,
           gy + 0.54,
-          cart.y + rightZ * ox + cosY * oz,
+          cz + rightZ * ox + cosY * oz,
         );
         DUMMY.rotation.set(p * 0.7, p * 1.2, 0);
         DUMMY.scale.setScalar(1);
@@ -802,10 +878,10 @@ export class LivingEntities3D {
 
       // Glowing front wagon torch lantern during expeditions
       if (cart.state > 0) {
-        const lx = cart.x + sinY * 0.68;
-        const lz = cart.y + cosY * 0.68;
-        pushFire(lx, gy + 0.98, lz, 0.62, cart.id * 5);
-        if (dynamicLightsOut.length < 6) {
+        const lx = cx + sinY * 0.68;
+        const lz = cz + cosY * 0.68;
+        pushFire(lx, gy + 0.98, lz, 0.62, cart.id * 5, gy);
+        if (dynamicLightsOut.length < 3) {
           dynamicLightsOut.push({ x: lx, y: gy + 1.2, z: lz, color: 0xffa848, intensity: 2.1, distance: 7.5 });
         }
       }
@@ -813,22 +889,23 @@ export class LivingEntities3D {
       cartCount++;
     }
 
-    // 7. Building Fires (Shrine twin braziers, Smithy hearth, Mine torch, Tribe bonfire) & Chimney Smoke
+    // 7. Building Fires (Shrine twin braziers, Smithy hearth, Mine torch, Tribe bonfire, Street Lanterns) & Smoke
     for (const b of snapshot.buildings) {
-      const gy = sampleTerrainHeight(seed, b.x, b.y);
+      const gy = heightSampler(b.x, b.y);
       if (b.kind === BuildingKind.Shrine) {
-        pushFire(b.x - 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id);
-        pushFire(b.x + 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id + 3.1);
-        if (dynamicLightsOut.length < 6) {
+        pushFire(b.x - 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id, gy);
+        pushFire(b.x + 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id + 3.1, gy);
+        pushGlowHalo(b.x, gy + 1.48, b.y, 1.55 + nightFactor * 0.7, false);
+        if (dynamicLightsOut.length < 3) {
           dynamicLightsOut.push({ x: b.x, y: gy + 1.5, z: b.y + 0.4, color: 0xffb34e, intensity: 2.3, distance: 9.0 });
         }
       } else if (b.kind === BuildingKind.Smithy) {
-        pushFire(b.x - 0.54, gy + 0.64, b.y + 0.08, 0.78, b.id + 1.4);
-        if (dynamicLightsOut.length < 6) {
+        pushFire(b.x - 0.54, gy + 0.64, b.y + 0.08, 0.78, b.id + 1.4, gy);
+        if (dynamicLightsOut.length < 3) {
           dynamicLightsOut.push({ x: b.x - 0.4, y: gy + 1.1, z: b.y + 0.2, color: 0xff7c2e, intensity: 2.2, distance: 8.0 });
         }
       } else if (b.kind === BuildingKind.TribeFire) {
-        pushFire(b.x, gy + 0.22, b.y, 1.05, b.id + 7.2);
+        pushFire(b.x, gy + 0.22, b.y, 1.05, b.id + 7.2, gy);
       } else if (b.kind === BuildingKind.MineEntrance) {
         const rotY = Math.atan2(-b.x, -b.y);
         pushFire(b.x + Math.sin(rotY) * 0.75, gy + 1.05, b.y + Math.cos(rotY) * 0.75, 0.65, b.id + 2.3);
@@ -836,8 +913,8 @@ export class LivingEntities3D {
         const rotY = (b.id * 1.1) % (Math.PI * 2);
         const lx = b.x + Math.cos(rotY) * 0.20;
         const lz = b.y - Math.sin(rotY) * 0.20;
-        pushFire(lx, gy + 1.48, lz, 0.56, b.id * 2.7);
-        if (dynamicLightsOut.length < 8) {
+        pushFire(lx, gy + 1.48, lz, 0.56, b.id * 2.7, gy);
+        if (dynamicLightsOut.length < 3) {
           dynamicLightsOut.push({ x: lx, y: gy + 1.62, z: lz, color: 0xffb34d, intensity: 2.3, distance: 9.5 });
         }
       }
@@ -845,7 +922,7 @@ export class LivingEntities3D {
       // Rising 3D Chimney Smoke from occupied Stage-3 Houses & Smithy!
       if (
         ((b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0) || b.kind === BuildingKind.Smithy) &&
-        smokeCount + 3 <= 72
+        smokeCount + 3 <= 64
       ) {
         const cx =
           b.kind === BuildingKind.Smithy
@@ -888,12 +965,12 @@ export class LivingEntities3D {
 
     // 8. Dusk & Night Floating Meadow Fireflies
     if (nightFactor > 0.25) {
-      for (let f = 0; f < 16 && emberCount < 160; f++) {
+      for (let f = 0; f < 14 && emberCount < 128; f++) {
         const ang = f * 1.9 + elapsedSec * 0.22;
         const rad = 4.5 + (f % 5) * 2.6;
         const fx = Math.cos(ang) * rad;
         const fz = Math.sin(ang * 0.85) * rad;
-        const fy = sampleWalkHeight(seed, fx, fz) + 0.65 + Math.sin(elapsedSec * 2.5 + f) * 0.35;
+        const fy = walkHeightSampler(fx, fz) + 0.65 + Math.sin(elapsedSec * 2.5 + f) * 0.35;
         DUMMY.position.set(fx, fy, fz);
         DUMMY.rotation.set(0, 0, 0);
         DUMMY.scale.setScalar(0.85 + Math.sin(elapsedSec * 6 + f * 2) * 0.35);
@@ -906,7 +983,7 @@ export class LivingEntities3D {
     let arrowCount = 0;
     for (const proj of snapshot.projectiles) {
       if (arrowCount >= 32) break;
-      const gy = sampleWalkHeight(seed, proj.x, proj.y);
+      const gy = walkHeightSampler(proj.x, proj.y);
       const yaw = Math.atan2(proj.vx, proj.vy);
       const horizSpeed = Math.max(0.1, Math.hypot(proj.vx, proj.vy));
       const pitch = -Math.atan2(proj.vz, horizSpeed);
@@ -922,7 +999,7 @@ export class LivingEntities3D {
       if (shockCount >= 16) break;
       const dur = Math.max(1, fx.endTick - fx.startTick);
       const progress = Math.max(0, Math.min(1, (snapshot.tick - fx.startTick) / dur));
-      const gy = sampleWalkHeight(seed, fx.x, fx.y);
+      const gy = walkHeightSampler(fx.x, fx.y);
       const r = 0.6 + progress * 4.4;
       const fxCol =
         fx.kind === FxBurstKind.DawnHeal
@@ -952,28 +1029,61 @@ export class LivingEntities3D {
       let found = false;
       if (selection.kind === 'citizen') {
         const it = snapshot.citizens.find((c) => c.id === selection.id);
-        if (it) { sx = it.x; sz = it.y; found = true; }
+        if (it) {
+          const p = this.prevPos.get(`c:${it.id}`);
+          sx = p ? p.x : it.x;
+          sz = p ? p.z : it.y;
+          found = true;
+        }
       } else if (selection.kind === 'raider') {
         const it = snapshot.raiders.find((r) => r.id === selection.id);
-        if (it) { sx = it.x; sz = it.y; found = true; }
+        if (it) {
+          const p = this.prevPos.get(`r:${it.id}`);
+          sx = p ? p.x : it.x;
+          sz = p ? p.z : it.y;
+          found = true;
+        }
       } else if (selection.kind === 'carriage') {
         const it = snapshot.carriages.find((c) => c.id === selection.id);
-        if (it) { sx = it.x; sz = it.y; sScale = 2.4; found = true; }
+        if (it) {
+          const p = this.prevPos.get(`cart:${it.id}`);
+          sx = p ? p.x : it.x;
+          sz = p ? p.z : it.y;
+          sScale = 2.4;
+          found = true;
+        }
       } else if (selection.kind === 'building') {
         const it = snapshot.buildings.find((b) => b.id === selection.id);
         if (it) { sx = it.x; sz = it.y; sScale = 2.6; found = true; }
       } else if (selection.kind === 'tribeMember') {
         const it = snapshot.tribeMembers.find((m) => m.id === selection.id);
-        if (it) { sx = it.x; sz = it.y; found = true; }
+        if (it) {
+          const p = this.prevPos.get(`t:${it.id}`);
+          sx = p ? p.x : it.x;
+          sz = p ? p.z : it.y;
+          found = true;
+        }
       } else if (selection.kind === 'pet') {
         const it = snapshot.pets.find((p) => p.id === selection.id);
-        if (it) { sx = it.x; sz = it.y; sScale = 0.85; found = true; }
+        if (it) {
+          const p = this.prevPos.get(`p:${it.id}`);
+          sx = p ? p.x : it.x;
+          sz = p ? p.z : it.y;
+          sScale = 0.85;
+          found = true;
+        }
       } else if (selection.kind === 'wildlife') {
         const it = snapshot.wildlife.find((w) => w.id === selection.id);
-        if (it) { sx = it.x; sz = it.y; sScale = 1.1; found = true; }
+        if (it) {
+          const p = this.prevPos.get(`w:${it.id}`);
+          sx = p ? p.x : it.x;
+          sz = p ? p.z : it.y;
+          sScale = 1.1;
+          found = true;
+        }
       }
       if (found) {
-        const gy = sampleWalkHeight(seed, sx, sz);
+        const gy = walkHeightSampler(sx, sz);
         const hi = haloCount++;
         DUMMY.position.set(sx, gy + 0.07, sz);
         DUMMY.rotation.set(-Math.PI * 0.5, 0, -elapsedSec * 1.4);
@@ -1015,6 +1125,7 @@ export class LivingEntities3D {
 
     commit(this.flameOuterMesh, flameCount, false);
     commit(this.flameCoreMesh, flameCount, false);
+    commit(this.glowHaloMesh, glowCount, false);
     commit(this.emberMesh, emberCount, false);
     commit(this.smokeMesh, smokeCount, false);
     commit(this.arrowMesh, arrowCount, false);

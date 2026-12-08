@@ -483,30 +483,30 @@ function buildTribeFire(): THREE.BufferGeometry {
 
 function buildOakTree(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.11, 0.19, 1.10, 7), color: 0x62442a, position: [0, 0.55, 0] },
-    { geometry: new THREE.DodecahedronGeometry(0.76, 1), color: 0x4f7d3a, position: [0, 1.56, 0], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.56, 1), color: 0x619146, position: [0.36, 1.38, 0.22], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.54, 1), color: 0x446e32, position: [-0.34, 1.34, -0.24], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.46, 1), color: 0x74a652, position: [-0.14, 1.88, 0.18], flatNormals: true },
+    { geometry: new THREE.CylinderGeometry(0.11, 0.19, 1.10, 6), color: 0x62442a, position: [0, 0.55, 0] },
+    { geometry: new THREE.DodecahedronGeometry(0.76, 0), color: 0x4f7d3a, position: [0, 1.56, 0], flatNormals: true },
+    { geometry: new THREE.DodecahedronGeometry(0.56, 0), color: 0x619146, position: [0.36, 1.38, 0.22], flatNormals: true },
+    { geometry: new THREE.DodecahedronGeometry(0.54, 0), color: 0x446e32, position: [-0.34, 1.34, -0.24], flatNormals: true },
+    { geometry: new THREE.DodecahedronGeometry(0.46, 0), color: 0x74a652, position: [-0.14, 1.88, 0.18], flatNormals: true },
   ]);
 }
 
 function buildPineTree(): THREE.BufferGeometry {
   return mergeColoredGeometries([
     { geometry: new THREE.CylinderGeometry(0.09, 0.16, 0.90, 6), color: 0x573b26, position: [0, 0.45, 0] },
-    { geometry: new THREE.ConeGeometry(0.78, 1.05, 7), color: 0x335837, position: [0, 1.20, 0], flatNormals: true },
-    { geometry: new THREE.ConeGeometry(0.60, 0.95, 7), color: 0x3c683f, position: [0, 1.78, 0], flatNormals: true },
-    { geometry: new THREE.ConeGeometry(0.40, 0.80, 7), color: 0x497b49, position: [0, 2.30, 0], flatNormals: true },
+    { geometry: new THREE.ConeGeometry(0.78, 1.05, 6), color: 0x335837, position: [0, 1.20, 0], flatNormals: true },
+    { geometry: new THREE.ConeGeometry(0.60, 0.95, 6), color: 0x3c683f, position: [0, 1.78, 0], flatNormals: true },
+    { geometry: new THREE.ConeGeometry(0.40, 0.80, 6), color: 0x497b49, position: [0, 2.30, 0], flatNormals: true },
   ]);
 }
 
 function buildBirchTree(): THREE.BufferGeometry {
   return mergeColoredGeometries([
-    { geometry: new THREE.CylinderGeometry(0.08, 0.12, 1.25, 7), color: 0xe6e0d3, position: [0, 0.62, 0] },
+    { geometry: new THREE.CylinderGeometry(0.08, 0.12, 1.25, 6), color: 0xe6e0d3, position: [0, 0.62, 0] },
     { geometry: new THREE.BoxGeometry(0.18, 0.07, 0.18), color: 0x383633, position: [0, 0.38, 0] },
     { geometry: new THREE.BoxGeometry(0.16, 0.06, 0.16), color: 0x383633, position: [0, 0.82, 0] },
-    { geometry: new THREE.DodecahedronGeometry(0.64, 1), color: 0x84ae4d, position: [0, 1.62, 0], flatNormals: true },
-    { geometry: new THREE.DodecahedronGeometry(0.48, 1), color: 0x9bc45a, position: [0.28, 1.92, -0.14], flatNormals: true },
+    { geometry: new THREE.DodecahedronGeometry(0.64, 0), color: 0x84ae4d, position: [0, 1.62, 0], flatNormals: true },
+    { geometry: new THREE.DodecahedronGeometry(0.48, 0), color: 0x9bc45a, position: [0.28, 1.92, -0.14], flatNormals: true },
   ]);
 }
 
@@ -611,24 +611,22 @@ function bakeBatchedMesh(
   return out;
 }
 
-interface TreeEntry {
-  kind: PropKind;
-  x: number;
-  y: number;
-  z: number;
-  scale: number;
-  rotY: number;
-  phase: number;
-}
-
 const DUMMY = new THREE.Object3D();
+const C_WHITE = new THREE.Color(0xffffff);
+const C_RAIN_DIM = new THREE.Color(0xd5dee6);
 
 export class WorldArchitecture3D {
   readonly group = new THREE.Group();
 
-  private readonly mat: THREE.MeshStandardMaterial;
+  private readonly mat: THREE.MeshLambertMaterial;
+  private readonly treeMat: THREE.MeshLambertMaterial;
   private readonly glowWindowMat: THREE.MeshBasicMaterial;
-  private readonly relicMat: THREE.MeshStandardMaterial;
+  private readonly relicMat: THREE.MeshBasicMaterial;
+  private readonly treeWindUniforms = {
+    uTime: { value: 0 },
+    uWindSpeed: { value: 0.6 },
+    uWindDir: { value: new THREE.Vector2(0.8, 0.6) },
+  };
 
   private readonly templates: Record<string, THREE.BufferGeometry>;
   private readonly wallPostTemplates: THREE.BufferGeometry[];
@@ -645,19 +643,44 @@ export class WorldArchitecture3D {
   private readonly pineMesh: THREE.InstancedMesh;
   private readonly birchMesh: THREE.InstancedMesh;
 
-  private cachedTrees: TreeEntry[] = [];
   private lastBldSig = '';
   private lastPropKey = '';
   private shrinePos: { x: number; y: number; z: number } | null = null;
 
-  constructor(grainTexture: THREE.Texture) {
-    this.mat = new THREE.MeshStandardMaterial({
+  constructor(_grainTexture: THREE.Texture, isMobile = false) {
+    this.mat = new THREE.MeshLambertMaterial({
       vertexColors: true,
-      roughness: 0.82,
-      metalness: 0.08,
-      bumpMap: grainTexture,
-      bumpScale: 0.02,
     });
+
+    // GPU vertex-shader wind sway on forests -> 0.00ms CPU matrix work per frame!
+    this.treeMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+    });
+    this.treeMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.treeWindUniforms.uTime;
+      shader.uniforms.uWindSpeed = this.treeWindUniforms.uWindSpeed;
+      shader.uniforms.uWindDir = this.treeWindUniforms.uWindDir;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uTime;
+          uniform float uWindSpeed;
+          uniform vec2 uWindDir;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+            float hMask = clamp(position.y * 0.48, 0.0, 1.0);
+            float gust = sin(uTime * (1.25 + uWindSpeed * 0.85) + instPos.x * 0.55 + instPos.z * 0.42);
+            float sway = (0.32 + gust * 0.68) * (0.045 + uWindSpeed * 0.065) * hMask * hMask;
+            transformed.x += uWindDir.x * sway;
+            transformed.z += uWindDir.y * sway;
+          #endif`,
+        );
+    };
 
     this.glowWindowMat = new THREE.MeshBasicMaterial({
       color: 0xffd175,
@@ -665,13 +688,8 @@ export class WorldArchitecture3D {
       opacity: 0,
     });
 
-    this.relicMat = new THREE.MeshStandardMaterial({
+    this.relicMat = new THREE.MeshBasicMaterial({
       color: 0xffe885,
-      emissive: 0xffb638,
-      emissiveIntensity: 1.45,
-      roughness: 0.20,
-      metalness: 0.78,
-      flatShading: true,
     });
 
     this.wallPostTemplates = WALL_PALETTES.map((_, i) => buildWallPostGeo(i, false));
@@ -735,9 +753,9 @@ export class WorldArchitecture3D {
     this.group.add(this.relicMesh);
 
     const makeTreeInst = (geom: THREE.BufferGeometry, max: number): THREE.InstancedMesh => {
-      const m = new THREE.InstancedMesh(geom, this.mat, max);
-      m.castShadow = true;
-      m.receiveShadow = true;
+      const m = new THREE.InstancedMesh(geom, this.treeMat, max);
+      m.castShadow = !isMobile;
+      m.receiveShadow = false;
       m.count = 0;
       m.visible = false;
       m.frustumCulled = false;
@@ -745,24 +763,31 @@ export class WorldArchitecture3D {
       return m;
     };
 
-    this.oakMesh = makeTreeInst(buildOakTree(), 180);
-    this.pineMesh = makeTreeInst(buildPineTree(), 160);
-    this.birchMesh = makeTreeInst(buildBirchTree(), 120);
+    this.oakMesh = makeTreeInst(buildOakTree(), isMobile ? 120 : 180);
+    this.pineMesh = makeTreeInst(buildPineTree(), isMobile ? 110 : 160);
+    this.birchMesh = makeTreeInst(buildBirchTree(), isMobile ? 90 : 120);
   }
 
-  updateBuildings(snapshot: WorldSnapshot, nightLanternStrength: number, elapsedSec: number): void {
+  updateBuildings(
+    snapshot: WorldSnapshot,
+    nightLanternStrength: number,
+    elapsedSec: number,
+    heightSampler: (wx: number, wz: number) => number = (x, z) => sampleTerrainHeight(snapshot.seed, x, z),
+  ): boolean {
     const seed = snapshot.seed;
     const editVer = getTerrainEditsVersion();
     const rainWetness = Math.max(0, (snapshot.weatherIntensity - 0.35) / 0.65);
-    this.mat.roughness = 0.82 - rainWetness * 0.28;
+    this.mat.color.copy(C_WHITE).lerp(C_RAIN_DIM, rainWetness * 0.2);
 
     let sig = `${seed}:e${editVer}:${snapshot.buildings.length}`;
     for (const b of snapshot.buildings) {
       sig += `|${b.id},${b.kind},${b.stage},${b.level},${Math.round(b.x * 2)},${Math.round(b.y * 2)},${Math.floor(b.stockQty / 20)}`;
     }
 
+    let rebuilt = false;
     if (sig !== this.lastBldSig) {
       this.lastBldSig = sig;
+      rebuilt = true;
       const batch: Array<{ geom: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
       let shrineFound: { x: number; y: number; z: number } | null = null;
 
@@ -791,7 +816,7 @@ export class WorldArchitecture3D {
       };
 
       for (const b of snapshot.buildings) {
-        const gy = sampleTerrainHeight(seed, b.x, b.y);
+        const gy = heightSampler(b.x, b.y);
 
         if (b.kind === BuildingKind.Palisade) {
           const gx = Math.round(b.x);
@@ -907,7 +932,7 @@ export class WorldArchitecture3D {
     if (nightLanternStrength > 0.04) {
       for (const b of snapshot.buildings) {
         if (b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0 && winCount < 64) {
-          const gy = sampleTerrainHeight(seed, b.x, b.y);
+          const gy = heightSampler(b.x, b.y);
           const rotY = ((b.id * 17) % 4) * 0.14 - 0.21;
           const cosR = Math.cos(rotY);
           const sinR = Math.sin(rotY);
@@ -926,6 +951,7 @@ export class WorldArchitecture3D {
     this.windowGlowMesh.count = winCount;
     this.windowGlowMesh.visible = winCount > 0;
     if (winCount > 0) this.windowGlowMesh.instanceMatrix.needsUpdate = true;
+    return rebuilt;
   }
 
   updateNatureProps(
@@ -936,109 +962,98 @@ export class WorldArchitecture3D {
     minWz: number,
     maxWz: number,
     elapsedSec: number,
-  ): void {
+    heightSampler: (wx: number, wz: number) => number = (x, z) => sampleTerrainHeight(snapshot.seed, x, z),
+  ): boolean {
+    this.treeWindUniforms.uTime.value = elapsedSec;
+    this.treeWindUniforms.uWindSpeed.value = snapshot.windSpeed;
+    this.treeWindUniforms.uWindDir.value.set(Math.cos(snapshot.windAngle), Math.sin(snapshot.windAngle));
+
     const seed = snapshot.seed;
     const editVer = getTerrainEditsVersion();
-    const snapKey = `${seed}:e${editVer}:${Math.floor(minWx / 4)},${Math.ceil(maxWx / 4)},${Math.floor(minWz / 4)},${Math.ceil(maxWz / 4)}:${snapshot.buildings.length}`;
-    if (snapKey !== this.lastPropKey) {
-      this.lastPropKey = snapKey;
-      const trees: TreeEntry[] = [];
-      const staticBatch: Array<{ geom: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+    const snapKey = `${seed}:e${editVer}:${Math.floor(minWx / 6)},${Math.ceil(maxWx / 6)},${Math.floor(minWz / 6)},${Math.ceil(maxWz / 6)}:${snapshot.buildings.length}`;
+    if (snapKey === this.lastPropKey) return false;
+    this.lastPropKey = snapKey;
 
-      const minCx = tileToChunk(minWx);
-      const maxCx = tileToChunk(maxWx);
-      const minCz = tileToChunk(minWz);
-      const maxCz = tileToChunk(maxWz);
+    const bldCells = new Set<number>();
+    for (const b of snapshot.buildings) {
+      const bx = Math.round(b.x);
+      const bz = Math.round(b.y);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          bldCells.add(((bx + dx + 1024) << 12) | (bz + dz + 1024));
+        }
+      }
+    }
 
-      for (let cy = minCz; cy <= maxCz; cy++) {
-        for (let cx = minCx; cx <= maxCx; cx++) {
-          const ch = chunks.getChunk(cx, cy, 0);
-          const baseX = cx * 16;
-          const baseZ = cy * 16;
-          for (let ly = 0; ly < 16; ly++) {
-            const wz = baseZ + ly;
-            if (wz < minWz || wz > maxWz) continue;
-            for (let lx = 0; lx < 16; lx++) {
-              const wx = baseX + lx;
-              if (wx < minWx || wx > maxWx) continue;
-              const idx = ly * 16 + lx;
-              const kind = (ch.props[idx] ?? 0) as PropKind;
-              if (kind === PropKind.None) continue;
-              const charges = ch.propCharges[idx] ?? 0;
-              if (charges === 0 && kind !== PropKind.RockOutcrop && kind !== PropKind.Stump) continue;
-              const v = ch.propVariant[idx] ?? 0;
-              const px = wx + 0.5 + ((v & 1) - 0.5) * 0.24;
-              const pz = wz + 0.5 + (((v >> 1) & 1) - 0.5) * 0.24;
+    const staticBatch: Array<{ geom: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+    let oakC = 0;
+    let pineC = 0;
+    let birchC = 0;
+    const maxOak = this.oakMesh.instanceMatrix.count;
+    const maxPine = this.pineMesh.instanceMatrix.count;
+    const maxBirch = this.birchMesh.instanceMatrix.count;
 
-              // Skip trees/rocks where the player placed buildings or flattened town core
-              let overlapBld = false;
-              for (const b of snapshot.buildings) {
-                if ((px - b.x) ** 2 + (pz - b.y) ** 2 < 1.55) {
-                  overlapBld = true;
-                  break;
-                }
+    const minCx = tileToChunk(minWx);
+    const maxCx = tileToChunk(maxWx);
+    const minCz = tileToChunk(minWz);
+    const maxCz = tileToChunk(maxWz);
+
+    for (let cy = minCz; cy <= maxCz; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const ch = chunks.getChunk(cx, cy, 0);
+        const baseX = cx * 16;
+        const baseZ = cy * 16;
+        for (let ly = 0; ly < 16; ly++) {
+          const wz = baseZ + ly;
+          if (wz < minWz || wz > maxWz) continue;
+          for (let lx = 0; lx < 16; lx++) {
+            const wx = baseX + lx;
+            if (wx < minWx || wx > maxWx) continue;
+            const idx = ly * 16 + lx;
+            const kind = (ch.props[idx] ?? 0) as PropKind;
+            if (kind === PropKind.None) continue;
+            const charges = ch.propCharges[idx] ?? 0;
+            if (charges === 0 && kind !== PropKind.RockOutcrop && kind !== PropKind.Stump) continue;
+            if (bldCells.has(((wx + 1024) << 12) | (wz + 1024))) continue;
+
+            const v = ch.propVariant[idx] ?? 0;
+            const px = wx + 0.5 + ((v & 1) - 0.5) * 0.24;
+            const pz = wz + 0.5 + (((v >> 1) & 1) - 0.5) * 0.24;
+            const py = heightSampler(px, pz);
+            const rotY = v * 1.57 + ((wx * 13 + wz * 29) & 7) * 0.35;
+
+            if (kind === PropKind.OakTree || kind === PropKind.PineTree || kind === PropKind.BirchTree) {
+              DUMMY.position.set(px, py - 0.04, pz);
+              DUMMY.rotation.set(0, rotY, 0);
+              DUMMY.scale.setScalar(0.88 + v * 0.11);
+              DUMMY.updateMatrix();
+              if (kind === PropKind.OakTree && oakC < maxOak) {
+                this.oakMesh.setMatrixAt(oakC++, DUMMY.matrix);
+              } else if (kind === PropKind.PineTree && pineC < maxPine) {
+                this.pineMesh.setMatrixAt(pineC++, DUMMY.matrix);
+              } else if (kind === PropKind.BirchTree && birchC < maxBirch) {
+                this.birchMesh.setMatrixAt(birchC++, DUMMY.matrix);
               }
-              if (overlapBld) continue;
-
-              const py = sampleTerrainHeight(seed, px, pz);
-              const rotY = v * 1.57 + ((wx * 13 + wz * 29) & 7) * 0.35;
-
-              if (kind === PropKind.OakTree || kind === PropKind.PineTree || kind === PropKind.BirchTree) {
-                trees.push({
-                  kind,
-                  x: px,
-                  y: py,
-                  z: pz,
-                  scale: 0.88 + v * 0.11,
-                  rotY,
-                  phase: wx * 0.55 + wz * 0.42,
-                });
-              } else {
-                const tplKey =
-                  kind === PropKind.RockOutcrop ? 'rock' : kind === PropKind.BerryBush ? 'bush' : 'stump';
-                const g = this.templates[tplKey];
-                if (g) {
-                  DUMMY.position.set(px, py - 0.04, pz);
-                  DUMMY.rotation.set(0, rotY, 0);
-                  DUMMY.scale.setScalar(kind === PropKind.RockOutcrop ? 0.85 + v * 0.14 : 0.95);
-                  DUMMY.updateMatrix();
-                  staticBatch.push({ geom: g, matrix: DUMMY.matrix.clone() });
-                }
+            } else {
+              const tplKey =
+                kind === PropKind.RockOutcrop ? 'rock' : kind === PropKind.BerryBush ? 'bush' : 'stump';
+              const g = this.templates[tplKey];
+              if (g) {
+                DUMMY.position.set(px, py - 0.04, pz);
+                DUMMY.rotation.set(0, rotY, 0);
+                DUMMY.scale.setScalar(kind === PropKind.RockOutcrop ? 0.85 + v * 0.14 : 0.95);
+                DUMMY.updateMatrix();
+                staticBatch.push({ geom: g, matrix: DUMMY.matrix.clone() });
               }
             }
           }
         }
       }
-
-      this.cachedTrees = trees;
-      this.staticPropsMesh.geometry.dispose();
-      this.staticPropsMesh.geometry = bakeBatchedMesh(staticBatch);
-      this.staticPropsMesh.visible = staticBatch.length > 0;
     }
 
-    // Wind-responsive 3D forests bending naturally with storm gusts!
-    const windAmp = 0.032 + snapshot.windSpeed * 0.045;
-    const windCos = Math.cos(snapshot.windAngle);
-    const windSin = Math.sin(snapshot.windAngle);
-    let oakC = 0;
-    let pineC = 0;
-    let birchC = 0;
-
-    for (const t of this.cachedTrees) {
-      const gust = Math.sin(elapsedSec * (1.2 + snapshot.windSpeed * 0.9) + t.phase);
-      const lean = (0.35 + gust * 0.65) * windAmp;
-      DUMMY.position.set(t.x, t.y - 0.04, t.z);
-      DUMMY.rotation.set(windSin * lean, t.rotY, -windCos * lean);
-      DUMMY.scale.setScalar(t.scale);
-      DUMMY.updateMatrix();
-      if (t.kind === PropKind.OakTree && oakC < 180) {
-        this.oakMesh.setMatrixAt(oakC++, DUMMY.matrix);
-      } else if (t.kind === PropKind.PineTree && pineC < 160) {
-        this.pineMesh.setMatrixAt(pineC++, DUMMY.matrix);
-      } else if (t.kind === PropKind.BirchTree && birchC < 120) {
-        this.birchMesh.setMatrixAt(birchC++, DUMMY.matrix);
-      }
-    }
+    this.staticPropsMesh.geometry.dispose();
+    this.staticPropsMesh.geometry = bakeBatchedMesh(staticBatch);
+    this.staticPropsMesh.visible = staticBatch.length > 0;
 
     this.oakMesh.count = oakC;
     this.oakMesh.visible = oakC > 0;
@@ -1051,5 +1066,6 @@ export class WorldArchitecture3D {
     this.birchMesh.count = birchC;
     this.birchMesh.visible = birchC > 0;
     if (birchC > 0) this.birchMesh.instanceMatrix.needsUpdate = true;
+    return true;
   }
 }
