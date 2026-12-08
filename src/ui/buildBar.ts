@@ -241,9 +241,14 @@ export class BuildBar {
     this.refreshHint();
   }
 
+  setPioneerBannerObscured(obscured: boolean): void {
+    this.pioneerBannerEl.classList.toggle('is-obscured', obscured);
+  }
+
   toggle(): boolean {
     this.open = !this.open;
     this.rootEl.classList.toggle('is-open', this.open);
+    this.pioneerBannerEl.classList.toggle('is-obscured', this.open);
     if (!this.open && this.activeTool !== 'explore') {
       this.setTool('explore');
       this.callbacks.onSelectTool('explore');

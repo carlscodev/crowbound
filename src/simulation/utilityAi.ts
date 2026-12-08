@@ -80,6 +80,40 @@ function isWalkableOrBridge(ecs: EcsWorld, chunks: ChunkManager, wx: number, wy:
   return chunks.isWalkable(wx, wy, tick) || isOnBridge(ecs, wx, wy);
 }
 
+function isBlockedByPalisade(ecs: EcsWorld, wx: number, wy: number): boolean {
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Palisade) {
+      if (Math.hypot((ecs.bldX[b] ?? 0) - wx, (ecs.bldY[b] ?? 0) - wy) < 0.78) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function findNearestGateToPath(
+  ecs: EcsWorld,
+  cx: number,
+  cy: number,
+  tx: number,
+  ty: number,
+): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Gate) {
+      const gx = ecs.bldX[b] ?? 0;
+      const gy = ecs.bldY[b] ?? 0;
+      const score = Math.hypot(gx - cx, gy - cy) + Math.hypot(gx - tx, gy - ty) * 0.75;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: gx, y: gy };
+      }
+    }
+  }
+  return best;
+}
+
 function findNearestDryLand(
   ecs: EcsWorld,
   chunks: ChunkManager,
@@ -289,9 +323,10 @@ export function scoreCitizenIntentions(
 
   const scores = new Float32Array(12);
 
+  const hasHome = (ecs.citizenHomeId[c] ?? -1) >= 0;
   const fatigueUrgency =
     ((100 - fatigue) * (100 - fatigue)) / 85 +
-    (isNight && role !== RoleId.Guardia && !isChosen ? 40 : 0) +
+    (isNight && role !== RoleId.Guardia && !isChosen ? (hasHome ? 76 : 44) : 0) +
     (100 - warmth) * 0.35;
   const hungerUrgency = ((100 - hunger) * (100 - hunger)) / 78;
   const safetyUrgency = ((100 - safety) * (100 - safety)) / 62;
@@ -471,10 +506,11 @@ export function stepCitizensSimulation(
         ecs.needHunger[c] = clamp100((ecs.needHunger[c] ?? 75) - 0.006);
 
         const fatigueNow = ecs.needFatigue[c] ?? 100;
+        // Stay peacefully asleep indoors ALL NIGHT until dawn (or wake up during day once rested!)
         const shouldWake =
-          (!isNight && fatigueNow >= 82) ||
-          fatigueNow >= 99 ||
-          (ecs.needHunger[c] ?? 80) < 20;
+          (!isNight && fatigueNow >= 80) ||
+          (!isNight && fatigueNow >= 95) ||
+          (ecs.needHunger[c] ?? 80) < 15;
 
         if (shouldWake) {
           ecs.citizenInsideHome[c] = 0;
@@ -946,8 +982,9 @@ export function stepCitizensSimulation(
       const uy = dy / dist;
       const nx = cx + (ux * step + sepX * SIM_DT);
       const ny = cy + (uy * step + sepY * SIM_DT);
+      const wallAhead = isBlockedByPalisade(ecs, nx, ny);
 
-      if (isWalkableOrBridge(ecs, chunks, nx, ny, tick)) {
+      if (!wallAhead && isWalkableOrBridge(ecs, chunks, nx, ny, tick)) {
         cx = nx;
         cy = ny;
         ecs.citizenX[c] = cx;
@@ -967,29 +1004,50 @@ export function stepCitizensSimulation(
           ecs.stepFootpath(cx, cy);
         }
       } else {
-        // Smooth tangential slide around riverbanks & cliffs (+45°, -45°, +90°, -90°)
-        const baseAng = Math.atan2(uy, ux);
+        // Gate-aware wall detour + smooth tangential slide around palisades, riverbanks & cliffs!
+        let steerAng = Math.atan2(uy, ux);
+        if (wallAhead) {
+          const gate = findNearestGateToPath(ecs, cx, cy, tx, ty);
+          if (gate && Math.hypot(gate.x - cx, gate.y - cy) > 0.75) {
+            steerAng = Math.atan2(gate.y - cy, gate.x - cx);
+            const gx = cx + Math.cos(steerAng) * step;
+            const gy = cy + Math.sin(steerAng) * step;
+            if (!isBlockedByPalisade(ecs, gx, gy) && isWalkableOrBridge(ecs, chunks, gx, gy, tick)) {
+              cx = gx;
+              cy = gy;
+              ecs.citizenX[c] = cx;
+              ecs.citizenY[c] = cy;
+              ecs.citizenVx[c] = Math.cos(steerAng) * baseSpeed;
+              ecs.citizenVy[c] = Math.sin(steerAng) * baseSpeed;
+              ecs.citizenFacing[c] = Math.cos(steerAng) >= 0 ? 1 : -1;
+              ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + step * 4.8) % (Math.PI * 2);
+              syncCitizenHeldItem(ecs, c, isNight);
+              ecs.citizenEmotion[c] = computeCitizenEmotion(ecs, c, tick);
+              continue;
+            }
+          }
+        }
         const slideSign = c % 2 === 0 ? 1 : -1;
         const offsets = [0.78 * slideSign, -0.78 * slideSign, 1.45 * slideSign, -1.45 * slideSign];
         let slid = false;
         for (const off of offsets) {
-          const sx = cx + Math.cos(baseAng + off) * step;
-          const sy = cy + Math.sin(baseAng + off) * step;
-          if (isWalkableOrBridge(ecs, chunks, sx, sy, tick)) {
+          const sx = cx + Math.cos(steerAng + off) * step;
+          const sy = cy + Math.sin(steerAng + off) * step;
+          if (!isBlockedByPalisade(ecs, sx, sy) && isWalkableOrBridge(ecs, chunks, sx, sy, tick)) {
             cx = sx;
             cy = sy;
             ecs.citizenX[c] = cx;
             ecs.citizenY[c] = cy;
-            ecs.citizenVx[c] = Math.cos(baseAng + off) * baseSpeed * 0.85;
-            ecs.citizenVy[c] = Math.sin(baseAng + off) * baseSpeed * 0.85;
-            ecs.citizenFacing[c] = Math.cos(baseAng + off) >= 0 ? 1 : -1;
+            ecs.citizenVx[c] = Math.cos(steerAng + off) * baseSpeed * 0.85;
+            ecs.citizenVy[c] = Math.sin(steerAng + off) * baseSpeed * 0.85;
+            ecs.citizenFacing[c] = Math.cos(steerAng + off) >= 0 ? 1 : -1;
             ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + step * 4.5) % (Math.PI * 2);
             slid = true;
             break;
           }
         }
         if (!slid) {
-          // Target is across an unbridged river: turn back toward reachable village hub & pick a new dry errand!
+          // Target is across an unbridged river or completely sealed off: return toward reachable hub & pick a new errand!
           const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
           ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 3.8;
           ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 3.8;

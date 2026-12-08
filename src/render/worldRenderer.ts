@@ -19,7 +19,8 @@ const DYNAMIC_LIGHT_POOL_SIZE = 3;
 
 const C_TWILIGHT_SKY = new THREE.Color(0xd98a5b);
 const C_STORM_SKY = new THREE.Color(0x3b4859);
-const C_NIGHT_SKY = new THREE.Color(0x0e1629);
+const C_NIGHT_SKY = new THREE.Color(0x162440);
+const C_MOON_LIGHT = new THREE.Color(0x93b9f2);
 const C_FLASH_SKY = new THREE.Color(0xdbeaff);
 const C_FLASH_SUN = new THREE.Color(0xeef6ff);
 const C_WHITE = new THREE.Color(0xffffff);
@@ -229,9 +230,13 @@ export class WorldRenderer {
     this.ambColorObj.setRGB(lighting.ambientColor[0], lighting.ambientColor[1], lighting.ambientColor[2]);
 
     this.sunLight.color.copy(this.sunColorObj);
+    if (nf > 0.25) {
+      // Crisp cool silver-blue moonlight tint so night architecture stays clearly readable & atmospheric!
+      this.sunLight.color.lerp(C_MOON_LIGHT, nf * 0.52);
+    }
     if (flash > 0.1) this.sunLight.color.lerp(C_FLASH_SUN, flash * 0.7);
-    const cloudDim = 1 - wInt * 0.46;
-    this.sunLight.intensity = 2.18 * (1 - nf * 0.66) * cloudDim + flash * 1.9;
+    const cloudDim = 1 - wInt * 0.36;
+    this.sunLight.intensity = Math.max(0.92 * cloudDim, 2.18 * (1 - nf * 0.50) * cloudDim) + flash * 1.9;
     this.sunLight.position.set(
       camera.targetX + this.sunDirVec.x * 32,
       this.sunDirVec.y * 34,
@@ -240,9 +245,9 @@ export class WorldRenderer {
     this.sunLight.target.position.set(camera.targetX, 0, camera.targetZ);
     this.sunLight.target.updateMatrixWorld();
 
-    this.hemiLight.color.copy(this.skyColorObj).lerp(C_WHITE, 0.42 * (1 - nf));
-    this.hemiLight.groundColor.setHex(nf > 0.5 ? 0x1b2230 : 0x465c38);
-    this.hemiLight.intensity = (1.0 - nf * 0.44) * (1 - wInt * 0.22) + flash * 0.7;
+    this.hemiLight.color.copy(this.skyColorObj).lerp(C_WHITE, 0.42 * (1 - nf) + nf * 0.34);
+    this.hemiLight.groundColor.setHex(nf > 0.5 ? 0x2e4054 : 0x465c38);
+    this.hemiLight.intensity = Math.max(0.76, (1.06 - nf * 0.24) * (1 - wInt * 0.18)) + flash * 0.7;
 
     // 1. Update sculpted 3D terrain, water channel & swaying green grass field (using O(1) height lookup!)
     const seed = snapshot.seed;

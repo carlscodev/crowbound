@@ -75,11 +75,11 @@ export function stepPioneerExpedition(
     ecs.citizenTargetY[c] = ty;
     ecs.citizenIntention[c] = IntentionId.Pasear;
     ecs.citizenEmotion[c] = c % 2 === 0 ? EmotionId.Esperanzado : EmotionId.Alegre;
-    // Keep pioneers healthy & rested while scouting the valley
-    ecs.needHunger[c] = Math.min(28, ecs.needHunger[c] ?? 14);
-    ecs.needFatigue[c] = Math.min(25, ecs.needFatigue[c] ?? 12);
-    ecs.needWarmth[c] = 85;
-    ecs.needSafety[c] = 88;
+    // Keep pioneers energetic, well-fed & rested while scouting the valley (100 = full, 0 = depleted!)
+    ecs.needHunger[c] = Math.max(86, ecs.needHunger[c] ?? 88);
+    ecs.needFatigue[c] = Math.max(88, ecs.needFatigue[c] ?? 90);
+    ecs.needWarmth[c] = 88;
+    ecs.needSafety[c] = 90;
     ecs.needSocial[c] = 92;
 
     // Visible pioneer gear in hands: torches for leaders, axes/mallets/spears/supplies!
@@ -493,12 +493,32 @@ function spawnArrivingSettler(
   activePop: number,
   audioEvents: AudioCue[],
 ): number {
-  const angle = rng.range(0, Math.PI * 2);
-  let sx = settlementX + Math.cos(angle) * 14;
-  let sy = settlementY + Math.sin(angle) * 14;
-  if (chunks.isWater(sx, sy, tick)) {
-    sx = settlementX + 2.5;
-    sy = settlementY + 2.5;
+  // Pick a dry spawn point on the SAME side of any river as the settlement (zero marooned settlers!)
+  const baseAngle = rng.range(0, Math.PI * 2);
+  let sx = settlementX - 3.5;
+  let sy = settlementY + 3.5;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const a = baseAngle + (attempt * Math.PI * 2) / 12;
+    const cx = settlementX + Math.cos(a) * 13.5;
+    const cy = settlementY + Math.sin(a) * 13.5;
+    if (!chunks.isWalkable(cx, cy, tick)) continue;
+    let crossesWater = false;
+    for (let s = 1; s <= 12; s++) {
+      const f = s / 13;
+      if (chunks.isWater(settlementX + (cx - settlementX) * f, settlementY + (cy - settlementY) * f, tick)) {
+        crossesWater = true;
+        break;
+      }
+    }
+    if (!crossesWater) {
+      sx = cx;
+      sy = cy;
+      break;
+    }
+  }
+  if (!chunks.isWalkable(sx, sy, tick)) {
+    sx = settlementX;
+    sy = settlementY + 2.2;
   }
 
   const isWoman = activePop % 2 === 1;

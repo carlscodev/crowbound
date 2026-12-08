@@ -454,8 +454,8 @@ export class LivingEntities3D {
     this.haloMesh = addInst(new THREE.RingGeometry(0.36, 0.48, 24), this.haloMat, 16, false, false);
     this.shockMesh = addInst(new THREE.BoxGeometry(1.2, 0.8, 1.2), this.shockMat, 16, false, false);
 
-    // Golden 3D Voxel Pioneer Waypoint Beacon (guides the 2 founding couples before founding!)
-    this.pioneerBeaconMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.8, 0.18), this.beaconBeamMat);
+    // Sleek floating golden 3D voxel diamond waypoint (hovers above rally destination while pioneers march!)
+    this.pioneerBeaconMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), this.beaconBeamMat);
     this.pioneerBeaconMesh.visible = false;
     this.group.add(this.pioneerBeaconMesh);
   }
@@ -1259,21 +1259,29 @@ export class LivingEntities3D {
       shockCount++;
     }
 
-    // 12. Golden Pioneer Waypoint Beacon (visible ONLY before founding while guiding the 2 couples!)
+    // 12. Golden Pioneer Waypoint Marker (floating diamond while marching + subtle ground ring before founding)
     if (!snapshot.founded) {
       const bx = snapshot.pioneerTargetX;
       const bz = snapshot.pioneerTargetY;
       const by = walkHeightSampler(bx, bz);
-      this.pioneerBeaconMesh.visible = true;
-      this.pioneerBeaconMesh.position.set(bx, by + 1.4, bz);
-      this.pioneerBeaconMesh.rotation.y = elapsedSec * 1.6;
-      const pulse = 0.85 + Math.sin(elapsedSec * 4.2) * 0.22;
-      this.pioneerBeaconMesh.scale.set(pulse, 1, pulse);
+      let leadDist = 0;
+      if (snapshot.citizens.length > 0) {
+        const c0 = snapshot.citizens[0]!;
+        leadDist = Math.hypot(c0.x - bx, c0.y - bz);
+      }
+      if (leadDist > 1.65) {
+        this.pioneerBeaconMesh.visible = true;
+        this.pioneerBeaconMesh.position.set(bx, by + 2.4 + Math.sin(elapsedSec * 4.2) * 0.22, bz);
+        this.pioneerBeaconMesh.rotation.y = elapsedSec * 2.2;
+        this.pioneerBeaconMesh.scale.setScalar(1.0);
+      } else {
+        this.pioneerBeaconMesh.visible = false;
+      }
       if (haloCount < 16) {
         const hi = haloCount++;
         DUMMY.position.set(bx, by + 0.08, bz);
-        DUMMY.rotation.set(-Math.PI * 0.5, 0, elapsedSec * 1.2);
-        DUMMY.scale.setScalar(2.6 + Math.sin(elapsedSec * 3.8) * 0.18);
+        DUMMY.rotation.set(-Math.PI * 0.5, 0, elapsedSec * 0.9);
+        DUMMY.scale.setScalar(2.4 + Math.sin(elapsedSec * 3.4) * 0.12);
         DUMMY.updateMatrix();
         this.haloMesh.setMatrixAt(hi, DUMMY.matrix);
         this.haloMesh.setColorAt(hi, COL.setHex(0xffd55c));

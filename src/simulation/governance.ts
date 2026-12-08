@@ -217,10 +217,10 @@ export function _pickSpeaker(
   resolveMemoryOtherName: (kind: MemoryKind, otherId: number) => string | undefined,
   audioEvents: AudioCue[],
 ): SpeakerSnapshot | null {
-  // Maintain active speaker until deterministic expiration tick
+  // Maintain active speaker until deterministic expiration tick (dismiss immediately if citizen enters house to sleep)
   if (speaker.citizenId >= 0 && tick < speaker.untilTick) {
     const cid = speaker.citizenId;
-    if ((ecs.citizenActive[cid] ?? 0) === 1) {
+    if ((ecs.citizenActive[cid] ?? 0) === 1 && (ecs.citizenInsideHome[cid] ?? 0) === 0) {
       return {
         citizenId: cid,
         name: ecs.citizenNames[cid] ?? 'Vecino',
@@ -248,7 +248,7 @@ export function _pickSpeaker(
   let bestScore = -999;
 
   for (let c = 0; c < ecs.citizenCount; c++) {
-    if ((ecs.citizenActive[c] ?? 0) === 0) continue;
+    if ((ecs.citizenActive[c] ?? 0) === 0 || (ecs.citizenInsideHome[c] ?? 0) === 1) continue;
     const lastSpoke = ecs.citizenSpeechTick[c] ?? 0;
     if (lastSpoke > 0 && tick - lastSpoke < 180) continue; // Rotate speakers cleanly
 
@@ -282,12 +282,21 @@ export function _pickSpeaker(
     ecs.citizenLlmSpeech[bestId] = '';
   } else {
     const recentMem = ecs.memories.getCitizenMemories(bestId, 1, resolveMemoryOtherName)[0];
+    const prevText = speaker.text;
     text = composeAmbientSpeech(
       (ecs.citizenIntention[bestId] ?? IntentionId.Pasear) as IntentionId,
       (ecs.citizenEmotion[bestId] ?? EmotionId.Sereno) as EmotionId,
-      tick + bestId * 31,
+      tick + bestId * 37,
       recentMem,
     );
+    if (text === prevText) {
+      text = composeAmbientSpeech(
+        (ecs.citizenIntention[bestId] ?? IntentionId.Pasear) as IntentionId,
+        (ecs.citizenEmotion[bestId] ?? EmotionId.Sereno) as EmotionId,
+        tick + bestId * 37 + 1,
+        undefined,
+      );
+    }
   }
 
   speaker.citizenId = bestId;

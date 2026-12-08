@@ -399,6 +399,7 @@ async function boot(): Promise<void> {
       }
       selection = picked;
       inspectSheet.setTarget(picked, latestSnapshot);
+      buildBar.setPioneerBannerObscured(Boolean(picked));
     },
     () => {
       audio.unlock();
@@ -551,6 +552,7 @@ async function boot(): Promise<void> {
         movingBuildingId = -1;
       }
       kingdomDrawer.toggle(latestSnapshot);
+      buildBar.setPioneerBannerObscured(kingdomDrawer.isOpen());
     },
   });
 
@@ -575,9 +577,15 @@ async function boot(): Promise<void> {
       postWorker({ type: 'summonSettlers' });
     },
     onFoundHere: () => {
+      if (inspectSheet.isOpen()) {
+        selection = null;
+        inspectSheet.setTarget(null, null);
+      }
+      if (kingdomDrawer.isOpen()) kingdomDrawer.close();
       postWorker({ type: 'foundVillage' });
       activeTool = 'explore';
       clearWallDrag();
+      buildBar.setPioneerBannerObscured(false);
       buildBar.openWithTool('build_house');
       hud.setBuildActive(true);
     },
@@ -593,6 +601,7 @@ async function boot(): Promise<void> {
     onDismiss: () => {
       selection = null;
       inspectSheet.setTarget(null, null);
+      buildBar.setPioneerBannerObscured(buildBar.isOpen() || kingdomDrawer.isOpen());
     },
     onSendChat: async (target, message) => {
       if (!latestSnapshot) {

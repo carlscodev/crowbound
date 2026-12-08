@@ -19,9 +19,11 @@ import type { MemorySummary } from '../core/types.ts';
 const BALLOON_LINES: Record<IntentionId, readonly string[]> = {
   [IntentionId.Trabajar]: [
     'Buena madera y hierro para nuestra villa',
-    'El taller arde con fuerza antes del ocaso',
+    'El trigo dorado ya pide hoz en las parcelas',
     'Con el carruaje minero llenaremos el aserradero',
     'El mercado pide género fresco y herramientas',
+    'Con cada tronco crece el abrigo del valle',
+    'El yunque y el molino no descansan hoy',
   ],
   [IntentionId.Pescar]: [
     'El agua clara deja ver las truchas hoy',

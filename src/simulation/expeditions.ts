@@ -148,37 +148,46 @@ export function stepExpeditionsAndCarriages(
     let navX = tx;
     let navY = ty;
 
-    // Smart Gate-aware steering: when crossing the walled castle perimeter, drive cleanly through the nearest Gate arch!
+    // Universal Gate-aware steering: works with ANY custom square/circle/octagon/freehand wall perimeter!
     if (state === 1 || state === 3) {
-      const cartDistOrigin = Math.hypot(cx, cy);
-      const targetDistOrigin = Math.hypot(tx, ty);
-      const crossingOut = cartDistOrigin < 10.2 && targetDistOrigin > 10.5;
-      const crossingIn = cartDistOrigin > 8.6 && targetDistOrigin < 8.4;
-      if (crossingOut || crossingIn) {
-        let bestGateX = tx;
-        let bestGateY = ty;
-        let bestScore = Number.POSITIVE_INFINITY;
+      const toTargetDist = Math.hypot(tx - cx, ty - cy);
+      if (toTargetDist > 1.2) {
+        const probeX = cx + ((tx - cx) / toTargetDist) * 1.15;
+        const probeY = cy + ((ty - cy) / toTargetDist) * 1.15;
+        let hitWall = false;
         for (let b = 0; b < ecs.buildingCount; b++) {
-          if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Gate) {
-            const gx = ecs.bldX[b] ?? 0;
-            const gy = ecs.bldY[b] ?? 0;
-            const score = Math.hypot(gx - cx, gy - cy) + Math.hypot(gx - tx, gy - ty) * 0.65;
-            if (score < bestScore) {
-              bestScore = score;
-              bestGateX = gx;
-              bestGateY = gy;
+          if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Palisade) {
+            if (Math.hypot((ecs.bldX[b] ?? 0) - probeX, (ecs.bldY[b] ?? 0) - probeY) < 0.92) {
+              hitWall = true;
+              break;
             }
           }
         }
-        // Align squarely on the gate centerline before exiting/entering so the wagon clears adjacent walls cleanly
-        const isVerticalGate = Math.abs(bestGateY) > Math.abs(bestGateX);
-        const lateralErr = isVerticalGate ? Math.abs(cx - bestGateX) : Math.abs(cy - bestGateY);
-        if (lateralErr > 0.35 && Math.hypot(cx - bestGateX, cy - bestGateY) > 0.6) {
-          navX = isVerticalGate ? bestGateX : bestGateX + (crossingOut ? -Math.sign(bestGateX) * 1.5 : Math.sign(bestGateX) * 1.5);
-          navY = isVerticalGate ? bestGateY + (crossingOut ? -Math.sign(bestGateY) * 1.5 : Math.sign(bestGateY) * 1.5) : bestGateY;
-        } else {
-          navX = bestGateX + (crossingOut ? Math.sign(bestGateX) * 2.2 : -Math.sign(bestGateX) * 2.2);
-          navY = bestGateY + (crossingOut ? Math.sign(bestGateY) * 2.2 : -Math.sign(bestGateY) * 2.2);
+        if (hitWall) {
+          let bestGateX = tx;
+          let bestGateY = ty;
+          let bestScore = Number.POSITIVE_INFINITY;
+          for (let b = 0; b < ecs.buildingCount; b++) {
+            if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Gate) {
+              const gx = ecs.bldX[b] ?? 0;
+              const gy = ecs.bldY[b] ?? 0;
+              const score = Math.hypot(gx - cx, gy - cy) + Math.hypot(gx - tx, gy - ty) * 0.65;
+              if (score < bestScore) {
+                bestScore = score;
+                bestGateX = gx;
+                bestGateY = gy;
+              }
+            }
+          }
+          if (bestScore < Number.POSITIVE_INFINITY) {
+            navX = bestGateX;
+            navY = bestGateY;
+          } else {
+            // No gate in wall yet: steer smoothly tangentially around the wall end!
+            const wallAng = Math.atan2(ty - cy, tx - cx) + Math.PI * 0.52;
+            navX = cx + Math.cos(wallAng) * 4.5;
+            navY = cy + Math.sin(wallAng) * 4.5;
+          }
         }
       }
     }
