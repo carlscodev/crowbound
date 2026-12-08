@@ -88,7 +88,33 @@ export function getPlacementCost(kind: BuildingKind, level = 1): BuildCost {
   if (kind === BuildingKind.Shrine) {
     return { wood: 4, stone: 10, iron: 0, coin: 14 };
   }
+  if (kind === BuildingKind.PowerPlant) {
+    return { wood: 8, stone: 12, iron: 6, coin: 22 };
+  }
+  if (kind === BuildingKind.ElectricLamp) {
+    return { wood: 1, stone: 1, iron: 1, coin: 2 };
+  }
+  if (kind === BuildingKind.Headquarters) {
+    return { wood: 14, stone: 16, iron: 5, coin: 26 };
+  }
+  if (kind === BuildingKind.TradeHall) {
+    return { wood: 12, stone: 10, iron: 2, coin: 20 };
+  }
+  if (kind === BuildingKind.Bench) {
+    return { wood: 2, stone: 0, iron: 0, coin: 1 };
+  }
   return { wood: 5, stone: 2, iron: 0, coin: 4 };
+}
+
+function formatMissingResources(ledger: ResourceLedger, cost: BuildCost): string {
+  const avail = (r: ResourceId): number =>
+    ledger.getBalance('TOWN_TREASURY', r) + ledger.getBalance('MARKET_STALL', r);
+  const missing: string[] = [];
+  if (avail(ResourceId.Madera) < cost.wood) missing.push(`${cost.wood - avail(ResourceId.Madera)} Madera`);
+  if (avail(ResourceId.Piedra) < cost.stone) missing.push(`${cost.stone - avail(ResourceId.Piedra)} Piedra`);
+  if (avail(ResourceId.Hierro) < cost.iron) missing.push(`${cost.iron - avail(ResourceId.Hierro)} Hierro`);
+  if (avail(ResourceId.Monedas) < cost.coin) missing.push(`${cost.coin - avail(ResourceId.Monedas)} CV`);
+  return missing.length > 0 ? `Faltan ${missing.join(', ')}` : 'Recursos insuficientes en el arca';
 }
 
 function canAffordCost(ledger: ResourceLedger, cost: BuildCost): boolean {
@@ -169,7 +195,7 @@ function hasOverlapBuilding(
       continue;
     }
     const oRad = getBuildingCollisionRadius(okind, ecs.bldLevel[b] ?? 1, false);
-    if (dist < (myRad + oRad) * 0.85) {
+    if (dist < (myRad + oRad) * 0.72) {
       return b;
     }
   }
@@ -225,17 +251,19 @@ export function placePlayerBuilding(
 
   const cost = getPlacementCost(kind, level);
   if (!spendClosedLoopCost(ledger, cost, tick, `Construcción: ${BUILDING_LABELS[kind]}`)) {
-    return { ok: false, buildingId: -1, reason: 'Recursos insuficientes en el arca.' };
+    return { ok: false, buildingId: -1, reason: `${formatMissingResources(ledger, cost)} para ${BUILDING_LABELS[kind]}.` };
   }
 
-  clearOverlappingProps(chunks, x, y, kind === BuildingKind.Palisade ? 0.6 : 1.2, tick);
+  clearOverlappingProps(chunks, x, y, kind === BuildingKind.Palisade || kind === BuildingKind.Bench ? 0.6 : 1.2, tick);
   const inside = Math.hypot(x - settlementX, y - settlementY) <= palisadeRadius + 1.5;
   const variant = Math.abs(Math.round(x * 7 + y * 13 + tick)) % 3;
+  // Houses build block-by-block from foundations (stage 0 -> 3) by live villagers! Farms start as freshly plowed earth (stage 0)!
+  const initialStage = kind === BuildingKind.House || kind === BuildingKind.WheatFarm ? 0 : 3;
   const bId = ecs.spawnBuilding({
     kind,
     x,
     y,
-    stage: 3,
+    stage: initialStage,
     level: Math.max(1, level),
     ownerId: -1,
     insidePerimeter: inside,
@@ -246,13 +274,18 @@ export function placePlayerBuilding(
     return { ok: false, buildingId: -1, reason: 'Límite máximo de edificaciones alcanzado.' };
   }
 
-  // Immediately welcome homeless settlers & their spouses into player-built houses so they sleep indoors!
+  if (kind === BuildingKind.WheatFarm) {
+    ecs.bldProgress[bId] = 14; // Freshly plowed soil ready for water buckets!
+  }
+
+  // Reserve new House plot immediately for homeless couple so they enthusiastically hammer it block-by-block!
   if (kind === BuildingKind.House) {
     const cap = HOUSE_TIERS[Math.max(0, Math.min(HOUSE_TIERS.length - 1, level - 1))]?.capacity ?? 2;
     let occ = 0;
     for (let c = 0; c < ecs.citizenCount && occ < cap; c++) {
       if ((ecs.citizenActive[c] ?? 0) === 0 || (ecs.citizenHomeId[c] ?? -1) >= 0) continue;
       ecs.citizenHomeId[c] = bId;
+      if (occ === 0) ecs.bldOwnerId[bId] = c;
       occ++;
       const spouse = ecs.citizenSpouseId[c] ?? -1;
       if (spouse >= 0 && occ < cap && (ecs.citizenActive[spouse] ?? 0) === 1 && (ecs.citizenHomeId[spouse] ?? -1) < 0) {
@@ -265,7 +298,8 @@ export function placePlayerBuilding(
 
   ecs.spawnFxBurst(FxBurstKind.Abundance, x, y, tick, 24);
   audioEvents.push({ kind: 'hammer', intensity: 0.8 });
-  ecs.addChronicle(tick, day, `Se construye ${BUILDING_LABELS[kind]} en el valle.`, 'positive');
+  const verb = kind === BuildingKind.House ? 'Comienza la obra bloque a bloque de' : 'Se construye';
+  ecs.addChronicle(tick, day, `${verb} ${BUILDING_LABELS[kind]} en el valle.`, 'positive');
   return { ok: true, buildingId: bId };
 }
 
@@ -545,11 +579,14 @@ export function demolishPlayerAt(
     const lvl = ecs.bldLevel[targetId] ?? 1;
     ecs.bldActive[targetId] = 0;
 
-    // Release any citizen living or sleeping in this demolished house
+    // Release any citizen living, sleeping or sitting at this demolished building
     for (let c = 0; c < ecs.citizenCount; c++) {
       if ((ecs.citizenHomeId[c] ?? -1) === targetId) {
         ecs.citizenHomeId[c] = -1;
         ecs.citizenInsideHome[c] = 0;
+      }
+      if ((ecs.citizenBenchId[c] ?? -1) === targetId) {
+        ecs.citizenBenchId[c] = -1;
       }
     }
 

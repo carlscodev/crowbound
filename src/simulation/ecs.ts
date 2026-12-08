@@ -1,5 +1,6 @@
 import {
   BuildingKind,
+  CitizenActivity,
   DiplomacyId,
   EmotionId,
   FxBurstKind,
@@ -11,6 +12,7 @@ import {
   MAX_CITIZENS,
   MAX_FOOTPATH_CELLS,
   MAX_FX_BURSTS,
+  MAX_MARINE,
   MAX_PETS,
   MAX_PROJECTILES,
   MAX_RAIDERS,
@@ -18,8 +20,10 @@ import {
   MAX_THEATER_EVENTS,
   MAX_TRIBES,
   MAX_TRIBE_MEMBERS,
+  MAX_WATER_DROPS,
   MAX_WATER_RIPPLES,
   MAX_WILDLIFE,
+  MarineSpecies,
   PetSpecies,
   ReligionId,
   RoleId,
@@ -49,6 +53,10 @@ export interface SerializedCitizens {
   role: number[];
   homeId: number[];
   insideHome?: number[];
+  activity?: number[];
+  activityTicks?: number[];
+  waterLevel?: number[];
+  benchId?: number[];
   spouseId: number[];
   coin: number[];
   carryType: number[];
@@ -232,6 +240,10 @@ export class EcsWorld {
   readonly citizenRole = new Uint8Array(MAX_CITIZENS);
   readonly citizenHomeId = new Int16Array(MAX_CITIZENS);
   readonly citizenInsideHome = new Uint8Array(MAX_CITIZENS);
+  readonly citizenActivity = new Uint8Array(MAX_CITIZENS);
+  readonly citizenActivityTicks = new Uint16Array(MAX_CITIZENS);
+  readonly citizenWaterLevel = new Float32Array(MAX_CITIZENS);
+  readonly citizenBenchId = new Int16Array(MAX_CITIZENS);
   readonly citizenSpouseId = new Int16Array(MAX_CITIZENS);
   readonly citizenCoin = new Int32Array(MAX_CITIZENS);
   readonly citizenCarryType = new Uint8Array(MAX_CITIZENS);
@@ -347,12 +359,33 @@ export class EcsWorld {
   readonly cartDriverId = new Int16Array(MAX_CARRIAGES);
   readonly cartLoadTicks = new Uint16Array(MAX_CARRIAGES);
 
-  // Physical Water Contact Ripples Ring Buffer
+  // Physical Water Contact Ripples Ring Buffer, Marine Life & Water Pour Droplets
   rippleHead = 0;
   readonly rippleX = new Float32Array(MAX_WATER_RIPPLES);
   readonly rippleY = new Float32Array(MAX_WATER_RIPPLES);
   readonly rippleTick = new Uint32Array(MAX_WATER_RIPPLES);
   readonly rippleStrength = new Float32Array(MAX_WATER_RIPPLES);
+
+  marineCount = 0;
+  readonly marineActive = new Uint8Array(MAX_MARINE);
+  readonly marineSpecies = new Uint8Array(MAX_MARINE);
+  readonly marineX = new Float32Array(MAX_MARINE);
+  readonly marineY = new Float32Array(MAX_MARINE);
+  readonly marineVx = new Float32Array(MAX_MARINE);
+  readonly marineVy = new Float32Array(MAX_MARINE);
+  readonly marineFacing = new Int8Array(MAX_MARINE);
+  readonly marinePhase = new Float32Array(MAX_MARINE);
+  readonly marineJump = new Float32Array(MAX_MARINE);
+
+  dropHead = 0;
+  readonly dropActive = new Uint8Array(MAX_WATER_DROPS);
+  readonly dropX = new Float32Array(MAX_WATER_DROPS);
+  readonly dropY = new Float32Array(MAX_WATER_DROPS);
+  readonly dropZ = new Float32Array(MAX_WATER_DROPS);
+  readonly dropVx = new Float32Array(MAX_WATER_DROPS);
+  readonly dropVy = new Float32Array(MAX_WATER_DROPS);
+  readonly dropVz = new Float32Array(MAX_WATER_DROPS);
+  readonly dropTtl = new Uint8Array(MAX_WATER_DROPS);
 
   // Physical Projectiles (arrows / sacred fire bolts with 3D ballistic gravity)
   readonly projActive = new Uint8Array(MAX_PROJECTILES);
@@ -441,6 +474,10 @@ export class EcsWorld {
     this.citizenActive.fill(0);
     this.citizenHomeId.fill(-1);
     this.citizenInsideHome.fill(0);
+    this.citizenActivity.fill(CitizenActivity.None);
+    this.citizenActivityTicks.fill(0);
+    this.citizenWaterLevel.fill(0);
+    this.citizenBenchId.fill(-1);
     this.citizenSpouseId.fill(-1);
     this.citizenLlmIntention.fill(-1);
     this.citizenTheaterId.fill(-1);
@@ -486,6 +523,11 @@ export class EcsWorld {
     this.rippleHead = 0;
     this.rippleStrength.fill(0);
     this.rippleTick.fill(0);
+    this.marineCount = 0;
+    this.marineActive.fill(0);
+    this.marineJump.fill(0);
+    this.dropHead = 0;
+    this.dropActive.fill(0);
 
     this.projActive.fill(0);
     this.fxActive.fill(0);
@@ -552,6 +594,10 @@ export class EcsWorld {
     this.citizenRole[idx] = params.role;
     this.citizenHomeId[idx] = -1;
     this.citizenInsideHome[idx] = 0;
+    this.citizenActivity[idx] = CitizenActivity.None;
+    this.citizenActivityTicks[idx] = 0;
+    this.citizenWaterLevel[idx] = 0;
+    this.citizenBenchId[idx] = -1;
     this.citizenSpouseId[idx] = -1;
     this.citizenCoin[idx] = params.coin;
     this.citizenCarryType[idx] = 0;
@@ -743,6 +789,41 @@ export class EcsWorld {
     this.rippleY[slot] = wy;
     this.rippleTick[slot] = tick >>> 0;
     this.rippleStrength[slot] = Math.max(0.2, Math.min(2.0, strength));
+  }
+
+  spawnWaterDrop(x: number, y: number, z: number, vx: number, vy: number, vz: number, ttl = 14): void {
+    const slot = this.dropHead % MAX_WATER_DROPS;
+    this.dropHead = (this.dropHead + 1) % MAX_WATER_DROPS;
+    this.dropActive[slot] = 1;
+    this.dropX[slot] = x;
+    this.dropY[slot] = y;
+    this.dropZ[slot] = z;
+    this.dropVx[slot] = vx;
+    this.dropVy[slot] = vy;
+    this.dropVz[slot] = vz;
+    this.dropTtl[slot] = ttl;
+  }
+
+  spawnMarineCreature(species: MarineSpecies, x: number, y: number, vx: number, vy: number): number {
+    let idx = -1;
+    for (let i = 0; i < MAX_MARINE; i++) {
+      if ((this.marineActive[i] ?? 0) === 0) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return -1;
+    this.marineActive[idx] = 1;
+    this.marineSpecies[idx] = species;
+    this.marineX[idx] = x;
+    this.marineY[idx] = y;
+    this.marineVx[idx] = vx;
+    this.marineVy[idx] = vy;
+    this.marineFacing[idx] = vx >= 0 ? 1 : -1;
+    this.marinePhase[idx] = (idx * 1.1) % (Math.PI * 2);
+    this.marineJump[idx] = 0;
+    if (idx >= this.marineCount) this.marineCount = idx + 1;
+    return idx;
   }
 
   spawnProjectile(
@@ -1041,6 +1122,10 @@ export class EcsWorld {
       role: Array.from(this.citizenRole),
       homeId: Array.from(this.citizenHomeId),
       insideHome: Array.from(this.citizenInsideHome),
+      activity: Array.from(this.citizenActivity),
+      activityTicks: Array.from(this.citizenActivityTicks),
+      waterLevel: Array.from(this.citizenWaterLevel),
+      benchId: Array.from(this.citizenBenchId),
       spouseId: Array.from(this.citizenSpouseId),
       coin: Array.from(this.citizenCoin),
       carryType: Array.from(this.citizenCarryType),
@@ -1104,6 +1189,14 @@ export class EcsWorld {
     this.citizenHomeId.set(d.homeId);
     if (d.insideHome) this.citizenInsideHome.set(d.insideHome);
     else this.citizenInsideHome.fill(0);
+    if (d.activity) this.citizenActivity.set(d.activity);
+    else this.citizenActivity.fill(0);
+    if (d.activityTicks) this.citizenActivityTicks.set(d.activityTicks);
+    else this.citizenActivityTicks.fill(0);
+    if (d.waterLevel) this.citizenWaterLevel.set(d.waterLevel);
+    else this.citizenWaterLevel.fill(0);
+    if (d.benchId) this.citizenBenchId.set(d.benchId);
+    else this.citizenBenchId.fill(-1);
     this.citizenSpouseId.set(d.spouseId);
     this.citizenCoin.set(d.coin);
     this.citizenCarryType.set(d.carryType);

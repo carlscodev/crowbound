@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { type ArchitectTool } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
+import { riverSignedDistance } from '../world/noise.ts';
 import { MAX_WALL_BATCH_CELLS } from '../world/wallGeometry.ts';
 import { mergeColoredGeometries, sampleTerrainHeight } from './geometryKit.ts';
 
@@ -234,6 +235,9 @@ export class WeatherAndPreview3D {
           activeTool === 'sculpt_flatten' || activeTool === 'sculpt_raise' || activeTool === 'sculpt_lower';
         const isFound = activeTool === 'found';
         const isChop = activeTool === 'chop_tree';
+        const isSmallBuild =
+          activeTool === 'build_lantern' || activeTool === 'build_electric_lamp' || activeTool === 'build_bench';
+        const isBuildTool = activeTool.startsWith('build_');
         const radius = isFound
           ? 6.5
           : isSculpt
@@ -242,12 +246,32 @@ export class WeatherAndPreview3D {
               ? 2.2
               : isGridSnap
                 ? 0.65
-                : activeTool === 'build_lantern'
-                  ? 0.5
-                  : 1.05;
+                : isSmallBuild
+                  ? 0.55
+                  : activeTool === 'build_hq' || activeTool === 'build_tradehall' || activeTool === 'build_powerplant'
+                    ? 1.35
+                    : 1.05;
+
+        let buildBlocked = false;
+        if (isBuildTool) {
+          const rDist = riverSignedDistance(snapshot.seed, px, pz);
+          if (activeTool === 'build_bridge') {
+            buildBlocked = rDist > 1.8;
+          } else if (rDist < 0.15) {
+            buildBlocked = true;
+          } else {
+            const minGap = isSmallBuild || isGridSnap ? 0.85 : 1.55;
+            for (const b of snapshot.buildings) {
+              if (Math.hypot(b.x - px, b.y - pz) < minGap) {
+                buildBlocked = true;
+                break;
+              }
+            }
+          }
+        }
 
         const colorHex =
-          activeTool === 'demolish'
+          activeTool === 'demolish' || buildBlocked
             ? 0xf05c5c
             : isChop
               ? 0xf59e42
@@ -255,7 +279,7 @@ export class WeatherAndPreview3D {
                 ? 0xf7cf56
                 : isSculpt
                   ? 0x76c2f5
-                  : 0x76e39b;
+                  : 0x5eeea0;
 
         this.previewMat.color.setHex(colorHex);
         this.previewMesh.position.set(px, py, pz);

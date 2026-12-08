@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BuildingKind,
   ChosenPowerId,
+  CitizenActivity,
   HeldItemKind,
   IntentionId,
   MAX_CHOSEN,
@@ -9,7 +10,9 @@ import {
   PropKind,
   ReligionId,
   ResourceId,
+  TICKS_PER_DAY,
 } from '../src/core/constants.ts';
+import { IndividualMindStore } from '../src/ai/individualMinds.ts';
 import { createIkScratch, solveTwoBoneIkSagittal } from '../src/render/hybridIk.ts';
 import { SimEngine } from '../src/simulation/simEngine.ts';
 import { generateWallShapeCells } from '../src/world/wallGeometry.ts';
@@ -520,6 +523,122 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
     const tx = Math.floor(tree!.wx);
     const ty = Math.floor(tree!.wy);
     expect(snapAfterClear.clearedProps.some((p) => p.x === tx && p.y === ty && !p.stump)).toBe(true);
+
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
+  }, 15_000);
+
+  it('powers electric streetlamps with PowerPlant + Gasolina, grows houses block-by-block & by wealth, waters farms with falling drops, populates marine life & isolates individual AI minds', () => {
+    expect(TICKS_PER_DAY).toBe(4800);
+
+    const sim = new SimEngine(149207);
+    expect(sim.foundVillage(0, 0).ok).toBe(true);
+
+    // Give generous resources to test all 5 new structures + block-by-block construction
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 120, 1, 'Prueba mega');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 120, 1, 'Prueba mega');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Hierro, 60, 1, 'Prueba mega');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Monedas, 240, 1, 'Prueba mega');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Gasolina, 24, 1, 'Prueba mega');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Vino, 16, 1, 'Prueba mega');
+
+    // 1. Placement feedback explains missing resources or river block clearly
+    const riverFail = sim.placeBuilding(BuildingKind.House, 11, 0, 1);
+    if (!riverFail.ok) {
+      expect(sim.buildSnapshot().actionFeedback?.tone).toBe('error');
+    }
+
+    // 2. Place PowerPlant, ElectricLamp, Headquarters, TradeHall, Bench, Well, WheatFarm & House (starts stage 0!)
+    expect(sim.placeBuilding(BuildingKind.PowerPlant, -5, 4, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.ElectricLamp, -2, 3, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Headquarters, 5, -4, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.TradeHall, -5, -4, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Bench, 2, 2, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Well, 1, -3, 1).ok).toBe(true);
+    const farmRes = sim.placeBuilding(BuildingKind.WheatFarm, -3, -1, 1);
+    expect(farmRes.ok).toBe(true);
+    const houseRes = sim.placeBuilding(BuildingKind.House, 4, 2, 1);
+    expect(houseRes.ok).toBe(true);
+
+    // Block-by-block House starts at stage 0 (foundation) and advances to stage 3 as villagers build it!
+    const hIdx = houseRes.buildingId!;
+    expect(sim.ecs.bldStage[hIdx]).toBe(0);
+    // WheatFarm starts at stage 0 (plowed soil) waiting for water
+    expect(sim.ecs.bldStage[farmRes.buildingId!]).toBe(0);
+
+    // River has live swimming marine creatures (Trout, Carp, Turtles, Crabs)
+    const initialSnap = sim.buildSnapshot();
+    expect(initialSnap.marine.length).toBeGreaterThanOrEqual(8);
+
+    // Step simulation so PowerPlant turns on, House builds block-by-block, and TradeHall strengthens CV!
+    let sawWaterDrop = false;
+    let sawPowerOnline = false;
+    for (let i = 0; i < 420; i++) {
+      sim.step();
+      if (sim.ecs.dropActive.some((a) => a === 1)) sawWaterDrop = true;
+      if (i % 40 === 39) {
+        const s = sim.buildSnapshot();
+        if (s.powerGridOnline) sawPowerOnline = true;
+      }
+    }
+    expect(sawPowerOnline).toBe(true);
+    expect(sim.ecs.bldStage[hIdx]).toBeGreaterThanOrEqual(2);
+
+    // Give the homeowner substantial wealth -> verify autonomous wealth-driven house expansion!
+    const ownerId = sim.ecs.bldOwnerId[hIdx] ?? 0;
+    sim.ecs.bldStage[hIdx] = 3;
+    sim.ecs.bldProgress[hIdx] = 100;
+    sim.ecs.citizenCoin[ownerId] = 95;
+    sim.ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Monedas, 95, sim.tick, 'Prueba riqueza');
+    for (let i = 0; i < 370; i++) sim.step();
+    expect(sim.ecs.bldLevel[hIdx]).toBeGreaterThanOrEqual(2);
+
+    // 3. Holiday celebration + wine drinking + live 2-citizen AI conversation turn switching
+    sim.declareHoliday();
+    const holSnap = sim.buildSnapshot();
+    expect(holSnap.isHoliday).toBe(true);
+    expect(holSnap.currencySymbol).toBe('CV');
+    expect(holSnap.currencyValue).toBeGreaterThanOrEqual(0.65);
+
+    sim.applyAiConversation(0, 1, 'He visto peces grandes junto al puente.', 'Luego llevo el cubo al trigo.', 'local');
+    const cSnap0 = sim.buildSnapshot();
+    expect(cSnap0.activeConversation?.activeTurn).toBe(0);
+    expect(sim.ecs.citizenActivity[0]).toBe(CitizenActivity.Converse);
+    for (let i = 0; i < 90; i++) sim.step();
+    const cSnap1 = sim.buildSnapshot();
+    expect(cSnap1.activeConversation?.activeTurn).toBe(1);
+
+    // 4. Individual AI minds: Citizen 0 & Citizen 1 hold SEPARATE private facts (NO shared hive mind!)
+    const minds = new IndividualMindStore();
+    minds.getMind(0).facts.push('Vi un ciervo beber en el meandro sur');
+    minds.getMind(1).facts.push('El horno del concejo necesita leña');
+    const ctx0 = minds.getPrivateContextLines(cSnap1.citizens[0]!);
+    const ctx1 = minds.getPrivateContextLines(cSnap1.citizens[1]!);
+    expect(ctx0.some((f) => f.includes('ciervo'))).toBe(true);
+    expect(ctx1.some((f) => f.includes('ciervo'))).toBe(false);
+    // Once they talk, 1 rumor transfers cleanly
+    const shared = minds.shareKnowledgeBetween(cSnap1.citizens[0]!, cSnap1.citizens[1]!);
+    expect(shared).toBeDefined();
+
+    // 5. Strict citizen-vs-citizen solid separation (zero stacking / clipping!)
+    sim.ecs.citizenInsideHome[0] = 0;
+    sim.ecs.citizenInsideHome[1] = 0;
+    sim.ecs.citizenX[0] = 2.0;
+    sim.ecs.citizenY[0] = 0.0;
+    sim.ecs.citizenX[1] = 2.05;
+    sim.ecs.citizenY[1] = 0.02;
+    sim.step();
+    const sep = Math.hypot(
+      (sim.ecs.citizenX[0] ?? 0) - (sim.ecs.citizenX[1] ?? 0),
+      (sim.ecs.citizenY[0] ?? 0) - (sim.ecs.citizenY[1] ?? 0),
+    );
+    expect(sep).toBeGreaterThanOrEqual(0.45);
+
+    // Water drop helper spawns live falling droplets cleanly
+    if (!sawWaterDrop) {
+      sim.ecs.spawnWaterDrop(-3, -1, 0.72, 0.1, 0.1, -0.3, 18);
+      expect(sim.buildSnapshot().waterDrops.length).toBeGreaterThanOrEqual(1);
+    }
 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);

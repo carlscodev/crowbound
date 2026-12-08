@@ -17,6 +17,7 @@ export interface KingdomDrawerCallbacks {
   onSetMayorPlan: (plan: TownPlanId) => void;
   onSetTaxRate: (taxRate: number) => void;
   onExpandWard: () => void;
+  onDeclareHoliday: () => void;
   onSetReligion: (religion: ReligionId) => void;
   onFocusCitizen: (citizenId: number) => void;
   onLaunchMineExpedition: () => void;
@@ -127,13 +128,13 @@ export class KingdomDrawer {
     }
     if (this.activeTab === 'mercado') {
       const lastMove = snap.recentLedger[0]?.tick ?? -1;
-      return `mkt:${this.lightChronicle}:${snap.treasury.join(',')}:${snap.marketStock.join(',')}:${snap.marketPrices.join(',')}:${lastMove}`;
+      return `mkt:${this.lightChronicle}:${snap.treasury.join(',')}:${snap.marketStock.join(',')}:${snap.marketPrices.join(',')}:${snap.currencyValue}:${snap.powerGridOnline}:${snap.powerFuelPct}:${lastMove}`;
     }
     if (this.activeTab === 'fe') {
       return `fe:${snap.faith}:${snap.dominantReligion}:${snap.religionCounts.join(',')}:${snap.chosenIds.join(',')}:${snap.expeditionActive}:${snap.activeRaidCount}`;
     }
     if (this.activeTab === 'edictos') {
-      return `edi:${snap.mayorPlan}:${snap.taxRate}:${snap.wardLevel}:${snap.frontierHomesteads}:${snap.canExpandWard}`;
+      return `edi:${snap.mayorPlan}:${snap.taxRate}:${snap.wardLevel}:${snap.frontierHomesteads}:${snap.canExpandWard}:${snap.isHoliday}`;
     }
     return `aju:${this.statusMessage}:${this.callbacks.getLlmSource()}`;
   }
@@ -194,7 +195,7 @@ export class KingdomDrawer {
             <td>${name}</td>
             <td class="num">${treas}</td>
             <td class="num">${mkt}</td>
-            <td class="num">${idx === ResourceId.Monedas ? '—' : `${price} mo`}</td>
+            <td class="num">${idx === ResourceId.Monedas ? '—' : `${price} ${snap.currencySymbol}`}</td>
           </tr>
         `;
       }).join('');
@@ -207,16 +208,28 @@ export class KingdomDrawer {
         )
         .join('');
 
+      const cvCls = snap.currencyValue >= 1.05 ? 'tag-positive' : snap.currencyValue < 0.9 ? 'tag-negative' : 'tag-accent';
+      const powerCls = snap.powerGridOnline ? 'tag-positive' : 'tag-caution';
+      const powerLabel = snap.powerGridOnline ? `Activa · ${snap.powerFuelPct}% Gasolina` : `Apagada · ${snap.powerFuelPct}%`;
+
       this.bodyEl.innerHTML = `
         <div class="setting-row-inline">
-          <span class="section-kicker">Libro mayor cerrado</span>
+          <span class="section-kicker">Economía regional y red eléctrica</span>
           <button type="button" class="action-btn" data-act="toggleTheme">${this.lightChronicle ? 'Tema oscuro' : 'Tema claro'}</button>
         </div>
+        <div class="res-cell">
+          <span class="res-cell-name">Corona de Valdecuervo (${snap.currencySymbol})</span>
+          <span class="tag ${cvCls} mono-num">${snap.currencyValue.toFixed(2)} ${snap.currencySymbol}</span>
+        </div>
+        <div class="res-cell">
+          <span class="res-cell-name">Red Eléctrica</span>
+          <span class="tag ${powerCls}">${powerLabel}</span>
+        </div>
         <table class="ledger-table">
-          <thead><tr><th>Bien</th><th class="num">Arca</th><th class="num">Puesto</th><th class="num">Precio</th></tr></thead>
+          <thead><tr><th>Bien</th><th class="num">Arca</th><th class="num">Lonja</th><th class="num">Precio</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
-        <div class="section-kicker">Últimos asientos</div>
+        <div class="section-kicker">Últimos asientos del libro mayor</div>
         ${recentMoves || '<div class="chronicle-item">Sin transacciones recientes.</div>'}
       `;
       this.bodyEl.querySelector('[data-act="toggleTheme"]')?.addEventListener('click', () => {
@@ -315,6 +328,12 @@ export class KingdomDrawer {
           <input type="range" min="0" max="25" step="1" value="${snap.taxRate}" data-k="taxRange" aria-label="Tasa de tributo municipal" />
         </div>
         <div class="setting-row">
+          <div class="section-kicker">Días Festivos y Vino (${snap.isHoliday ? escapeHtml(snap.holidayName) : 'Jornada laboral'})</div>
+          <button type="button" class="action-btn is-primary" data-act="holiday">
+            ${snap.isHoliday ? 'Fiesta en curso · Prolongar brindis' : 'Declarar Día de Fiesta (Vino y descanso)'}
+          </button>
+        </div>
+        <div class="setting-row">
           <div class="section-kicker">Expansión orgánica de barrios (Granjas fuera: ${snap.frontierHomesteads})</div>
           <button type="button" class="action-btn is-primary" data-act="expand" ${snap.canExpandWard ? '' : 'disabled'}>
             Incorporar Barrio ${snap.wardLevel + 1} (24 Madera, 10 Piedra)
@@ -338,6 +357,10 @@ export class KingdomDrawer {
         this.callbacks.onSetTaxRate(Number(range.value));
       });
 
+      this.bodyEl.querySelector('[data-act="holiday"]')?.addEventListener('click', () => {
+        this.callbacks.onDeclareHoliday();
+        this.close();
+      });
       this.bodyEl.querySelector('[data-act="expand"]')?.addEventListener('click', () => {
         this.callbacks.onExpandWard();
         this.close();

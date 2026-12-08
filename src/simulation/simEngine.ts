@@ -1,7 +1,9 @@
 import {
+  BUILDING_LABELS,
   BuildingKind,
   CHILD_NAMES,
   ChosenPowerId,
+  CitizenActivity,
   DAYS_PER_SEASON,
   DiplomacyId,
   FEMALE_NAMES,
@@ -11,7 +13,9 @@ import {
   MALE_NAMES,
   MAX_FX_BURSTS,
   MAX_PROJECTILES,
+  MAX_WATER_DROPS,
   MAX_WATER_RIPPLES,
+  MarineSpecies,
   MemoryKind,
   PET_CAT_NAMES,
   PET_DOG_NAMES,
@@ -31,6 +35,8 @@ import {
 import { hashTypedArrays } from '../core/hash.ts';
 import { SeededRng } from '../core/rng.ts';
 import type {
+  ActionFeedback,
+  AiConversationSnapshot,
   AudioCue,
   BuildingSnapshot,
   CarriageSnapshot,
@@ -38,6 +44,7 @@ import type {
   FootpathCell,
   FxBurstSnapshot,
   LlmVillageDirectives,
+  MarineCreatureSnapshot,
   PetSnapshot,
   ProjectileSnapshot,
   RaiderSnapshot,
@@ -47,12 +54,14 @@ import type {
   TheaterSnapshot,
   TribeMemberSnapshot,
   TribeSummary,
+  WaterDropSnapshot,
   WaterRippleSnapshot,
   WildlifeSnapshot,
   WorldSnapshot,
 } from '../core/types.ts';
 import { ResourceLedger, type SerializedLedger } from '../economy/ledger.ts';
 import { MarketSystem } from '../economy/market.ts';
+import { seedRiverMarineLife, stepRiverMarineLife } from '../ecology/marine.ts';
 import { stepPetsEcology } from '../ecology/pets.ts';
 import { countActiveRaiders, spawnRaiderParty, stepRaiders } from '../ecology/raiders.ts';
 import { adjustTribeDiplomacy, seedInitialTribes, stepRivalTribes } from '../ecology/tribes.ts';
@@ -161,6 +170,13 @@ export class SimEngine {
     cooldownUntilTick: 15,
   };
   private currentSpeakerSnapshot: SpeakerSnapshot | null = null;
+  private activeConversation: AiConversationSnapshot | null = null;
+  private actionFeedback: ActionFeedback | null = null;
+  private feedbackSeq = 1;
+  private marineRng = new SeededRng(149207);
+  powerFuelPct = 65;
+  powerGridOnline = false;
+  holidayUntilDay = 0;
   private readonly pendingAudio: AudioCue[] = [];
 
   constructor(seed = 149207, startMode: 'pioneer' | 'established' = 'pioneer') {
@@ -202,6 +218,12 @@ export class SimEngine {
       cooldownUntilTick: 20,
     };
     this.currentSpeakerSnapshot = null;
+    this.activeConversation = null;
+    this.actionFeedback = null;
+    this.powerFuelPct = 65;
+    this.powerGridOnline = false;
+    this.holidayUntilDay = 0;
+    this.marineRng = new SeededRng((this.seed ^ 0x4f1bbcdc) >>> 0);
     this.pendingAudio.length = 0;
 
     this.worldRng = new SeededRng(this.seed);
@@ -234,6 +256,8 @@ export class SimEngine {
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Comida, 40);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Pieles, 8);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Monedas, 180);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Gasolina, 10);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Vino, 8);
 
     freshLedger.seedInitial('MARKET_STALL', ResourceId.Madera, 0);
     freshLedger.seedInitial('MARKET_STALL', ResourceId.Piedra, 0);
@@ -327,6 +351,7 @@ export class SimEngine {
 
     seedInitialWildlife(this.ecs, this.chunks, this.worldRng);
     seedInitialTribes(this.ecs, this.chunks, this.worldRng);
+    seedRiverMarineLife(this.ecs, this.chunks, this.marineRng, 0, 0);
     this.market.recomputePrices(this.ledger);
 
     this.ecs.addChronicle(
@@ -355,6 +380,8 @@ export class SimEngine {
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Comida, 26);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Pieles, 8);
     freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Monedas, 160);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Gasolina, 10);
+    freshLedger.seedInitial('TOWN_TREASURY', ResourceId.Vino, 8);
 
     freshLedger.seedInitial('MARKET_STALL', ResourceId.Madera, 14);
     freshLedger.seedInitial('MARKET_STALL', ResourceId.Piedra, 8);
@@ -598,6 +625,7 @@ export class SimEngine {
 
     seedInitialWildlife(this.ecs, this.chunks, this.worldRng);
     seedInitialTribes(this.ecs, this.chunks, this.worldRng);
+    seedRiverMarineLife(this.ecs, this.chunks, this.marineRng, 0, 0);
 
     for (let i = -3; i <= 3; i++) {
       this.ecs.stepFootpath(i, 0);
@@ -622,6 +650,15 @@ export class SimEngine {
     return (((shifted % TICKS_PER_DAY) + TICKS_PER_DAY) % TICKS_PER_DAY) / TICKS_PER_DAY;
   }
 
+  setDayTime(dayTime: number): void {
+    const norm = ((dayTime % 1) + 1) % 1;
+    const shift = Math.floor(TICKS_PER_DAY * 0.34);
+    const curShifted = this.tick + shift;
+    const dayStart = Math.floor(curShifted / TICKS_PER_DAY) * TICKS_PER_DAY;
+    const targetTick = dayStart + Math.floor(norm * TICKS_PER_DAY) - shift;
+    this.tick = targetTick >= this.tick ? targetTick : targetTick + TICKS_PER_DAY;
+  }
+
   getSeason(): number {
     const dayIdx = Math.floor((this.tick + Math.floor(TICKS_PER_DAY * 0.34)) / TICKS_PER_DAY);
     return Math.floor(dayIdx / DAYS_PER_SEASON) % 4;
@@ -640,16 +677,17 @@ export class SimEngine {
     }
     this.chunks.tickEcologyRegeneration(this.tick);
 
-    // Step projectiles & FX bursts (including arrow water-contact splashes!)
+    // Step projectiles, animated bucket water droplets, river marine life & FX bursts
     this.stepProjectilesAndFx();
+    stepRiverMarineLife(this.ecs, this.chunks, this.tick, this.marineRng);
+
+    const isHoliday = day % 3 === 0 || day <= this.holidayUntilDay;
 
     if (!this.founded) {
-      // Pre-founding Pioneer Expedition: guide the 2 bonded couples & supply wagon across the wild valley!
       stepPioneerExpedition(this.ecs, this.chunks, this.pioneerTargetX, this.pioneerTargetY, this.tick);
       stepWildlifeEcology(this.ecs, this.chunks, this.tick, 4.0, dayTime, this.worldRng);
       stepRivalTribes(this.ecs, this.chunks, this.ledger, this.tick, day, 4.0);
     } else {
-      // Founded Living Kingdom: full autonomous society, functional buildings, watchtowers & organic growth!
       stepCitizensSimulation(
         this.ecs,
         this.chunks,
@@ -664,6 +702,8 @@ export class SimEngine {
         this.taxRate,
         this.palisadeRadius,
         this.pendingAudio,
+        isHoliday,
+        this.powerFuelPct,
       );
 
       stepExpeditionsAndCarriages(this.ecs, this.chunks, this.ledger, this.tick, day, this.pendingAudio);
@@ -672,7 +712,18 @@ export class SimEngine {
       stepRivalTribes(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius);
       stepRaiders(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius, this.pendingAudio);
       stepReligionAndSmithing(this.ecs, this.ledger, this.religionState, this.tick, day, dayTime);
-      stepFunctionalBuildings(this.ecs, this.ledger, this.tick, day, this.pendingAudio);
+      const powerStatus = stepFunctionalBuildings(
+        this.ecs,
+        this.ledger,
+        this.tick,
+        day,
+        this.pendingAudio,
+        this.powerFuelPct,
+        this.weatherIntensity,
+        isHoliday,
+      );
+      this.powerGridOnline = powerStatus.powerGridOnline;
+      this.powerFuelPct = powerStatus.powerFuelPct;
       stepOrganicPopulationGrowth(
         this.ecs,
         this.chunks,
@@ -721,13 +772,36 @@ export class SimEngine {
       }
 
       if (this.tick % 20 === 0) {
-        this.market.recomputePrices(this.ledger);
+        let hasTradeHall = false;
+        for (let b = 0; b < this.ecs.buildingCount; b++) {
+          if ((this.ecs.bldActive[b] ?? 0) === 1 && (this.ecs.bldKind[b] ?? 0) === BuildingKind.TradeHall) {
+            hasTradeHall = true;
+            break;
+          }
+        }
+        this.market.recomputePrices(this.ledger, hasTradeHall, this.powerGridOnline);
         syncDiegeticStockpiles(this.ecs, this.ledger);
       }
     }
 
     this.stepWeather();
     resolveEntityCollisions(this.ecs, this.chunks, this.tick);
+
+    // Advance live 2-citizen AI conversation turns (Turn 0 = Speaker A -> Turn 1 = Speaker B replying!)
+    if (this.activeConversation) {
+      const conv = this.activeConversation;
+      if (this.tick >= conv.untilTick) {
+        this.activeConversation = null;
+      } else {
+        const halfMark = conv.untilTick - 76;
+        conv.activeTurn = this.tick >= halfMark ? 1 : 0;
+        const focusId = conv.activeTurn === 0 ? conv.speakerAId : conv.speakerBId;
+        if ((this.ecs.citizenActive[focusId] ?? 0) === 1) {
+          conv.x = this.ecs.citizenX[focusId] ?? conv.x;
+          conv.y = this.ecs.citizenY[focusId] ?? conv.y;
+        }
+      }
+    }
 
     this.currentSpeakerSnapshot = _pickSpeaker(
       this.ecs,
@@ -840,6 +914,22 @@ export class SimEngine {
     for (let i = 0; i < MAX_FX_BURSTS; i++) {
       if ((this.ecs.fxActive[i] ?? 0) === 1 && this.tick >= (this.ecs.fxEndTick[i] ?? 0)) {
         this.ecs.fxActive[i] = 0;
+      }
+    }
+
+    // Real gravity-driven falling water droplets poured from water buckets onto crops!
+    for (let i = 0; i < MAX_WATER_DROPS; i++) {
+      if ((this.ecs.dropActive[i] ?? 0) === 0) continue;
+      const ttl = (this.ecs.dropTtl[i] ?? 1) - 1;
+      const vz = (this.ecs.dropVz[i] ?? 0) - GRAVITY_MPS2 * 0.68 * SIM_DT;
+      const nz = (this.ecs.dropZ[i] ?? 0.5) + vz * SIM_DT;
+      this.ecs.dropX[i] = (this.ecs.dropX[i] ?? 0) + (this.ecs.dropVx[i] ?? 0) * SIM_DT;
+      this.ecs.dropY[i] = (this.ecs.dropY[i] ?? 0) + (this.ecs.dropVy[i] ?? 0) * SIM_DT;
+      this.ecs.dropZ[i] = Math.max(0.02, nz);
+      this.ecs.dropVz[i] = vz;
+      this.ecs.dropTtl[i] = ttl;
+      if (ttl <= 0 || nz <= 0.04) {
+        this.ecs.dropActive[i] = 0;
       }
     }
   }
@@ -967,8 +1057,12 @@ export class SimEngine {
     return res;
   }
 
+  private pushFeedback(text: string, tone: ActionFeedback['tone']): void {
+    this.actionFeedback = { id: this.feedbackSeq++, text, tone };
+  }
+
   placeBuilding(kind: BuildingKind, worldX: number, worldY: number, level = 1): { ok: boolean; buildingId: number; reason?: string } {
-    return placePlayerBuilding(
+    const res = placePlayerBuilding(
       this.ecs,
       this.chunks,
       this.ledger,
@@ -983,6 +1077,68 @@ export class SimEngine {
       this.getDay(),
       this.pendingAudio,
     );
+    if (!res.ok && res.reason) {
+      this.pushFeedback(res.reason, 'error');
+    } else if (res.ok) {
+      if (kind === BuildingKind.PowerPlant && this.powerFuelPct < 40) {
+        this.powerFuelPct = 65;
+        this.powerGridOnline = true;
+      }
+      this.pushFeedback(
+        kind === BuildingKind.House
+          ? `${BUILDING_LABELS[kind]} iniciada: tus aldeanos la construirán bloque a bloque.`
+          : `${BUILDING_LABELS[kind]} construida.`,
+        'ok',
+      );
+    }
+    return res;
+  }
+
+  declareHoliday(): void {
+    const day = this.getDay();
+    this.holidayUntilDay = day;
+    this.mayorPlan = TownPlanId.Fiesta;
+    for (let c = 0; c < this.ecs.citizenCount; c++) {
+      if ((this.ecs.citizenActive[c] ?? 0) === 1) {
+        this.ecs.needSocial[c] = Math.min(100, (this.ecs.needSocial[c] ?? 65) + 18);
+        this.ecs.citizenIntentUntil[c] = 0;
+      }
+    }
+    this.ecs.addChronicle(this.tick, day, '¡Día de Fiesta declarado! Los vecinos brindan con vino en la plaza y taberna.', 'positive');
+    this.pendingAudio.push({ kind: 'feast', intensity: 0.85 });
+    this.pushFeedback('¡Día de Fiesta declarado! Los aldeanos se reúnen a brindar y celebrar.', 'ok');
+  }
+
+  applyAiConversation(
+    speakerAId: number,
+    speakerBId: number,
+    lineA: string,
+    lineB: string,
+    source: 'remote' | 'local',
+  ): void {
+    if ((this.ecs.citizenActive[speakerAId] ?? 0) === 0 || (this.ecs.citizenActive[speakerBId] ?? 0) === 0) return;
+    if ((this.ecs.citizenInsideHome[speakerAId] ?? 0) === 1 || (this.ecs.citizenInsideHome[speakerBId] ?? 0) === 1) return;
+    this.ecs.adjustAffinity(speakerAId, speakerBId, 4);
+    this.ecs.needSocial[speakerAId] = Math.min(100, (this.ecs.needSocial[speakerAId] ?? 70) + 10);
+    this.ecs.needSocial[speakerBId] = Math.min(100, (this.ecs.needSocial[speakerBId] ?? 70) + 10);
+    this.activeConversation = {
+      speakerAId,
+      speakerAName: this.ecs.citizenNames[speakerAId] ?? 'Vecino',
+      speakerBId,
+      speakerBName: this.ecs.citizenNames[speakerBId] ?? 'Vecina',
+      lineA,
+      lineB,
+      activeTurn: 0,
+      source,
+      x: this.ecs.citizenX[speakerAId] ?? 0,
+      y: this.ecs.citizenY[speakerAId] ?? 0,
+      untilTick: this.tick + 152,
+    };
+    this.ecs.citizenActivity[speakerAId] = CitizenActivity.Converse;
+    this.ecs.citizenActivityTicks[speakerAId] = 152;
+    this.ecs.citizenActivity[speakerBId] = CitizenActivity.Converse;
+    this.ecs.citizenActivityTicks[speakerBId] = 152;
+    this.pendingAudio.push({ kind: 'voice', intensity: 0.32 });
   }
 
   placeWallBatch(cells: readonly { x: number; y: number }[], level = 1): WallBatchResult {
@@ -1215,6 +1371,10 @@ export class SimEngine {
           this.ecs.traitFrugal[c] ?? 50,
         ],
         theaterId: this.ecs.citizenTheaterId[c] ?? -1,
+        activity: (this.ecs.citizenActivity[c] ?? CitizenActivity.None) as CitizenActivity,
+        activityPhase: this.ecs.citizenActivityTicks[c] ?? 0,
+        waterLevel: this.ecs.citizenWaterLevel[c] ?? 0,
+        benchId: this.ecs.citizenBenchId[c] ?? -1,
         recentMemories: this.ecs.memories.getCitizenMemories(c, 5, this.resolveMemoryOtherName),
       });
     }
@@ -1426,6 +1586,35 @@ export class SimEngine {
               ? 0.95
               : 0.45;
 
+    const marine: MarineCreatureSnapshot[] = [];
+    for (let i = 0; i < this.ecs.marineCount; i++) {
+      if ((this.ecs.marineActive[i] ?? 0) === 0) continue;
+      marine.push({
+        id: i,
+        species: (this.ecs.marineSpecies[i] ?? 0) as MarineSpecies,
+        x: this.ecs.marineX[i] ?? 0,
+        y: this.ecs.marineY[i] ?? 0,
+        facing: this.ecs.marineFacing[i] ?? 1,
+        phase: this.ecs.marinePhase[i] ?? 0,
+        jump: this.ecs.marineJump[i] ?? 0,
+      });
+    }
+
+    const waterDrops: WaterDropSnapshot[] = [];
+    for (let i = 0; i < MAX_WATER_DROPS; i++) {
+      if ((this.ecs.dropActive[i] ?? 0) === 0) continue;
+      waterDrops.push({
+        x: this.ecs.dropX[i] ?? 0,
+        y: this.ecs.dropY[i] ?? 0,
+        z: this.ecs.dropZ[i] ?? 0.3,
+      });
+    }
+
+    const dayNow = this.getDay();
+    const isHoliday = dayNow % 3 === 0 || dayNow <= this.holidayUntilDay;
+    const holidayNames = ['Feria del Vino', 'Día del Alba', 'Fiesta de la Cosecha', 'Verbena del Río'];
+    const holidayName = isHoliday ? (holidayNames[dayNow % holidayNames.length] ?? 'Día de Fiesta') : '';
+
     return {
       seed: this.seed,
       tick: this.tick,
@@ -1465,9 +1654,19 @@ export class SimEngine {
       marketPrices: this.market.getPricesSnapshot(),
       totalStock: this.ledger.getSettlementTotals(),
       activeSpeaker: this.currentSpeakerSnapshot,
+      activeConversation: this.activeConversation ? { ...this.activeConversation } : null,
+      actionFeedback: this.actionFeedback,
+      powerGridOnline: this.powerGridOnline,
+      powerFuelPct: Math.round(this.powerFuelPct),
+      currencyValue: this.market.currencyValue,
+      currencySymbol: 'CV',
+      isHoliday,
+      holidayName,
       citizens,
       pets,
       wildlife,
+      marine,
+      waterDrops,
       raiders,
       carriages,
       waterRipples,
@@ -1526,6 +1725,10 @@ export class SimEngine {
       chronicleJson: JSON.stringify(this.ecs.chronicle),
       speakerJson: JSON.stringify(this.activeSpeakerState),
       chunkOverridesJson: JSON.stringify(this.chunks.serializeOverrides()),
+      powerFuel: this.powerFuelPct,
+      currencyValue: this.market.currencyValue,
+      tradeVolumeWindow: this.market.tradeVolumeWindow,
+      holidayUntilDay: this.holidayUntilDay,
     };
   }
 
@@ -1597,7 +1800,13 @@ export class SimEngine {
     for (const entry of ch) this.ecs.chronicle.push(entry);
 
     this.activeSpeakerState = JSON.parse(state.speakerJson) as ActiveSpeakerState;
+    this.powerFuelPct = typeof state.powerFuel === 'number' ? state.powerFuel : 65;
+    this.holidayUntilDay = typeof state.holidayUntilDay === 'number' ? state.holidayUntilDay : 0;
+    this.marineRng = new SeededRng((this.seed ^ 0x4f1bbcdc) >>> 0);
+    seedRiverMarineLife(this.ecs, this.chunks, this.marineRng, this.settlementX, this.settlementY);
     this.market.recomputePrices(this.ledger);
+    this.market.currencyValue = typeof state.currencyValue === 'number' ? state.currencyValue : 1.0;
+    this.market.tradeVolumeWindow = typeof state.tradeVolumeWindow === 'number' ? state.tradeVolumeWindow : 0;
     syncDiegeticStockpiles(this.ecs, this.ledger);
   }
 }

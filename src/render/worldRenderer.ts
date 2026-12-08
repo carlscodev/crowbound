@@ -15,15 +15,21 @@ import { TerrainSystem3D } from './terrain3d.ts';
 import { type WaterShader3DHandle, createWaterShader3D } from './waterShader.ts';
 import { WeatherAndPreview3D, type WallPreviewCell } from './weather3d.ts';
 
-const DYNAMIC_LIGHT_POOL_SIZE = 3;
+const DYNAMIC_LIGHT_POOL_DESKTOP = 4;
+const DYNAMIC_LIGHT_POOL_MOBILE = 3;
 
-const C_TWILIGHT_SKY = new THREE.Color(0xd98a5b);
+const C_SUNRISE_SKY = new THREE.Color(0xf49d72);
+const C_SUNRISE_GOLD = new THREE.Color(0xf6c982);
+const C_SUNSET_SKY = new THREE.Color(0xe86b42);
+const C_DUSK_VIOLET = new THREE.Color(0x52346b);
 const C_STORM_SKY = new THREE.Color(0x3b4859);
 const C_NIGHT_SKY = new THREE.Color(0x162440);
-const C_MOON_LIGHT = new THREE.Color(0x93b9f2);
+const C_MOON_LIGHT = new THREE.Color(0x9ac0f5);
 const C_FLASH_SKY = new THREE.Color(0xdbeaff);
 const C_FLASH_SUN = new THREE.Color(0xeef6ff);
 const C_WHITE = new THREE.Color(0xffffff);
+const C_SUN_ORB_GOLD = new THREE.Color(0xffe9a0);
+const C_SUN_ORB_CORAL = new THREE.Color(0xff7d42);
 
 /**
  * High-Performance 60 FPS 3D WebGL2 Diorama Renderer:
@@ -40,6 +46,9 @@ export class WorldRenderer {
 
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
+  private sunOrbMesh!: THREE.Mesh;
+  private sunOrbMat!: THREE.MeshBasicMaterial;
+  private moonOrbMesh!: THREE.Mesh;
   private readonly pointLights: THREE.PointLight[] = [];
 
   private terrain!: TerrainSystem3D;
@@ -132,12 +141,24 @@ export class WorldRenderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    for (let i = 0; i < DYNAMIC_LIGHT_POOL_SIZE; i++) {
-      const pl = new THREE.PointLight(0xffa445, 0, 9.5, 1.7);
+    const poolSize = this.isMobile ? DYNAMIC_LIGHT_POOL_MOBILE : DYNAMIC_LIGHT_POOL_DESKTOP;
+    for (let i = 0; i < poolSize; i++) {
+      const pl = new THREE.PointLight(0xffb454, 0, 14.0, 1.45);
       pl.castShadow = false;
       this.scene.add(pl);
       this.pointLights.push(pl);
     }
+
+    // Glowing voxel Sun & Moon orbs arcing smoothly across the valley sky
+    this.sunOrbMat = new THREE.MeshBasicMaterial({ color: 0xffe9a0, fog: false });
+    this.sunOrbMesh = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, 3.2), this.sunOrbMat);
+    this.sunOrbMesh.frustumCulled = false;
+    this.scene.add(this.sunOrbMesh);
+
+    const moonMat = new THREE.MeshBasicMaterial({ color: 0xe8f1ff, fog: false });
+    this.moonOrbMesh = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.3, 2.3), moonMat);
+    this.moonOrbMesh.frustumCulled = false;
+    this.scene.add(this.moonOrbMesh);
 
     const grainTexture = createProceduralGrainTexture();
     this.waterShader = createWaterShader3D();
@@ -208,26 +229,68 @@ export class WorldRenderer {
     const wInt = snapshot.weatherIntensity;
     const flash = snapshot.lightningFlash;
 
-    // Zero-allocation sky & atmospheric horizon fog synced to sun, season, clouds, rain & lightning
+    // Zero-allocation sky & atmospheric horizon fog with rich rose-gold Sunrise & fiery coral-violet Sunset
     const t = ((snapshot.dayTime % 1) + 1) % 1;
-    const isDawnDusk = (t > 0.20 && t < 0.36) || (t > 0.68 && t < 0.85);
     const daySky = snapshot.season === 3 ? 0xa9c3d8 : 0x7cb3df;
-
     this.skyColorObj.setHex(daySky);
-    if (isDawnDusk) this.skyColorObj.lerp(C_TWILIGHT_SKY, 0.45);
+
+    let twilightStrength = 0;
+    if (t >= 0.16 && t <= 0.40) {
+      // Smooth golden-rose sunrise glow
+      const peak = t < 0.27 ? (t - 0.16) / 0.11 : (0.40 - t) / 0.13;
+      const k = Math.max(0, Math.min(1, peak));
+      twilightStrength = k;
+      this.skyColorObj.lerp(C_SUNRISE_GOLD, k * 0.46);
+      this.skyColorObj.lerp(C_SUNRISE_SKY, k * 0.56);
+    } else if (t >= 0.64 && t <= 0.89) {
+      // Dramatic fiery coral-orange sunset fading into deep twilight violet
+      const peak = t < 0.76 ? (t - 0.64) / 0.12 : (0.89 - t) / 0.13;
+      const k = Math.max(0, Math.min(1, peak));
+      twilightStrength = k;
+      if (t < 0.78) {
+        this.skyColorObj.lerp(C_SUNSET_SKY, k * 0.74);
+      } else {
+        const vk = Math.min(1, (t - 0.78) / 0.11);
+        this.skyColorObj.lerp(C_SUNSET_SKY, (1 - vk) * 0.64);
+        this.skyColorObj.lerp(C_DUSK_VIOLET, vk * 0.76);
+      }
+    }
+
     this.skyColorObj.lerp(C_STORM_SKY, wInt * 0.74);
-    this.skyColorObj.lerp(C_NIGHT_SKY, nf);
+    this.skyColorObj.lerp(C_NIGHT_SKY, Math.min(1, nf * (1 - twilightStrength * 0.25)));
     if (flash > 0.05) {
       this.skyColorObj.lerp(C_FLASH_SKY, flash * 0.55);
     }
 
     this.scene.background = this.skyColorObj;
     this.fog.color.copy(this.skyColorObj);
-    this.fog.density = 0.009 + nf * 0.004 + wInt * 0.0085;
+    this.fog.density = 0.0085 + nf * 0.0038 + wInt * 0.0082;
 
-    this.sunDirVec.set(lighting.sunDir[0], Math.max(0.28, lighting.sunDir[2]), -lighting.sunDir[1]).normalize();
+    this.sunDirVec.set(lighting.sunDir[0], Math.max(0.22, lighting.sunDir[2]), -lighting.sunDir[1]).normalize();
     this.sunColorObj.setRGB(lighting.sunColor[0], lighting.sunColor[1], lighting.sunColor[2]);
     this.ambColorObj.setRGB(lighting.ambientColor[0], lighting.ambientColor[1], lighting.ambientColor[2]);
+
+    // Position visible voxel Sun & Moon orbs along the sky dome arc
+    const isDayArc = t >= 0.19 && t <= 0.83;
+    this.sunOrbMesh.visible = isDayArc && wInt < 0.78;
+    if (this.sunOrbMesh.visible) {
+      this.sunOrbMesh.position.set(
+        camera.targetX + this.sunDirVec.x * 58,
+        Math.max(4.5, this.sunDirVec.y * 54),
+        camera.targetZ + this.sunDirVec.z * 58,
+      );
+      this.sunOrbMesh.rotation.set(elapsedSec * 0.12, elapsedSec * 0.2, 0);
+      this.sunOrbMat.color.copy(C_SUN_ORB_GOLD).lerp(C_SUN_ORB_CORAL, twilightStrength * 0.85);
+    }
+    this.moonOrbMesh.visible = !isDayArc && wInt < 0.78;
+    if (this.moonOrbMesh.visible) {
+      this.moonOrbMesh.position.set(
+        camera.targetX + this.sunDirVec.x * 56,
+        Math.max(6.0, this.sunDirVec.y * 52),
+        camera.targetZ + this.sunDirVec.z * 56,
+      );
+      this.moonOrbMesh.rotation.set(0, elapsedSec * 0.14, 0);
+    }
 
     this.sunLight.color.copy(this.sunColorObj);
     if (nf > 0.25) {
@@ -307,8 +370,8 @@ export class WorldRenderer {
       fastWalkH,
     );
 
-    const fireBoost = 0.62 + nf * 1.25 + wInt * 0.25;
-    const flick = 0.92 + Math.sin(elapsedSec * 12.5) * 0.08;
+    const fireBoost = 0.78 + nf * 1.65 + wInt * 0.28;
+    const flick = 0.94 + Math.sin(elapsedSec * 12.5) * 0.06;
     for (let i = 0; i < this.pointLights.length; i++) {
       const pl = this.pointLights[i]!;
       const src = this.dynamicLightsScratch[i];
@@ -335,8 +398,8 @@ export class WorldRenderer {
       wallPreviewCells,
     );
 
-    // 6. Refresh 3D shadow map on geometry edits or cleanly at 5 Hz cadence for moving entities
-    if (terrainChanged || bldChanged || propsChanged || this.frameCounter % 12 === 0) {
+    // 6. Refresh 3D shadow map on geometry edits or cleanly at smooth cadence for moving entities
+    if (terrainChanged || bldChanged || propsChanged || this.frameCounter % 18 === 0) {
       this.renderer.shadowMap.needsUpdate = true;
     }
     this.frameCounter++;
@@ -346,11 +409,31 @@ export class WorldRenderer {
     this.renderer.render(this.scene, camera.threeCamera);
     this.lastDrawCalls = this.renderer.info.render.calls;
 
-    // 7. Crisp world-projected single-speaker balloon
-    if (snapshot.activeSpeaker && snapshot.activeSpeaker.text.length > 0) {
-      const sp = snapshot.activeSpeaker;
-      const gy = fastWalkH(sp.x, sp.y);
-      const proj = camera.projectWorldToScreen(sp.x, gy + 1.38, sp.y, this.screenWidth, this.screenHeight);
+    // 7. Crisp world-projected speech balloon (priority: live 2-citizen AI conversation -> ambient speaker)
+    let bubbleX = 0;
+    let bubbleY = 0;
+    let bubbleText = '';
+    let isAiConvo = false;
+
+    const conv = snapshot.activeConversation;
+    if (conv && snapshot.tick <= conv.untilTick) {
+      const isTurnB = conv.activeTurn === 1;
+      bubbleX = conv.x;
+      bubbleY = conv.y;
+      const spName = isTurnB ? conv.speakerBName : conv.speakerAName;
+      const line = isTurnB ? conv.lineB : conv.lineA;
+      const tag = conv.source === 'remote' ? ' · IA' : '';
+      bubbleText = `${spName}${tag}: «${line}»`;
+      isAiConvo = true;
+    } else if (snapshot.activeSpeaker && snapshot.activeSpeaker.text.length > 0) {
+      bubbleX = snapshot.activeSpeaker.x;
+      bubbleY = snapshot.activeSpeaker.y;
+      bubbleText = snapshot.activeSpeaker.text;
+    }
+
+    if (bubbleText.length > 0) {
+      const gy = fastWalkH(bubbleX, bubbleY);
+      const proj = camera.projectWorldToScreen(bubbleX, gy + 1.44, bubbleY, this.screenWidth, this.screenHeight);
       if (
         proj.inFront &&
         proj.sx > 16 &&
@@ -358,11 +441,12 @@ export class WorldRenderer {
         proj.sy > 58 &&
         proj.sy < this.screenHeight - 54
       ) {
-        if (sp.text !== this.lastBalloonText) {
-          this.lastBalloonText = sp.text;
-          this.balloonEl.textContent = sp.text;
+        if (bubbleText !== this.lastBalloonText) {
+          this.lastBalloonText = bubbleText;
+          this.balloonEl.textContent = bubbleText;
         }
-        const safeMargin = Math.min(124, Math.floor(this.screenWidth * 0.36));
+        this.balloonEl.classList.toggle('is-ai-convo', isAiConvo);
+        const safeMargin = Math.min(138, Math.floor(this.screenWidth * 0.38));
         const clampedSx = Math.max(safeMargin, Math.min(this.screenWidth - safeMargin, proj.sx));
         this.balloonEl.hidden = false;
         this.balloonEl.style.transform = `translate3d(${Math.round(clampedSx)}px, ${Math.round(proj.sy)}px, 0) translate(-50%, -100%)`;

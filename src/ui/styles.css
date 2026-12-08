@@ -1189,6 +1189,59 @@ body {
   transform: translateX(-50%) rotate(45deg);
 }
 
+.world-speech-balloon.is-ai-convo {
+  max-width: min(296px, 82vw);
+  border-color: rgba(242, 200, 92, 0.58);
+  background: rgba(14, 15, 22, 0.94);
+  color: #fff6de;
+}
+
+.world-speech-balloon.is-ai-convo::after {
+  background: rgba(14, 15, 22, 0.94);
+  border-right-color: rgba(242, 200, 92, 0.58);
+  border-bottom-color: rgba(242, 200, 92, 0.58);
+}
+
+/* Transient Action / Placement Feedback Toast (never blocks touch!) */
+.action-toast {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 52px);
+  left: 50%;
+  transform: translate(-50%, -10px);
+  max-width: min(380px, calc(100vw - 24px));
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(12, 14, 18, 0.94);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 180ms ease, transform 180ms ease, visibility 180ms ease;
+  z-index: 42;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+.action-toast.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.action-toast.is-ok {
+  border-color: rgba(94, 238, 160, 0.55);
+  color: #aaf8cc;
+}
+
+.action-toast.is-error {
+  border-color: rgba(240, 92, 92, 0.65);
+  color: #ffb0ad;
+}
+
 /* Hidden QA Telemetry Banner (?qa=1 only) */
 .qa-telemetry {
   position: fixed;

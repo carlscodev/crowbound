@@ -240,17 +240,21 @@ export function stepExpeditionsAndCarriages(
         ecs.cartState[i] = 2;
         ecs.cartLoadTicks[i] = 0;
       } else {
-        // Returned to Lumber Yard -> unload mined Hierro + Piedra into closed-loop ledger!
+        // Returned to village -> unload mined Hierro + Piedra + Madera + Gasolina into closed-loop ledger!
         const cargoQty = ecs.cartCargoQty[i] ?? 0;
         if (cargoQty > 0) {
-          const ironQty = Math.max(4, Math.floor(cargoQty * 0.6));
+          const ironQty = Math.max(4, Math.floor(cargoQty * 0.55));
           const stoneQty = Math.max(4, cargoQty - ironQty);
+          const woodQty = 4;
+          const fuelQty = 3;
           ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Hierro, ironQty, tick, 'Mena de mina');
-          ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, stoneQty, tick, 'Piedra de cantera');
+          ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, stoneQty, tick, 'Rocas en carreta');
+          ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, woodQty, tick, 'Troncos en carreta');
+          ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Gasolina, fuelQty, tick, 'Refinado de gasolina');
           ecs.addChronicle(
             tick,
             day,
-            `El carruaje minero descargó ${ironQty} de hierro y ${stoneQty} de piedra en el aserradero.`,
+            `La carreta descargó ${ironQty} hierro, ${stoneQty} rocas, ${woodQty} madera y ${fuelQty} gasolina.`,
             'positive',
           );
           audioEvents.push({ kind: 'bell', intensity: 0.6 });

@@ -9,7 +9,9 @@ const BASE_PRICES: readonly number[] = [
   5, // Pescado
   4, // Comida
   8, // Pieles
-  1, // Monedas
+  1, // Monedas (Corona de Valdecuervo - CV)
+  9, // Gasolina
+  7, // Vino
 ];
 
 const TARGET_STOCK: readonly number[] = [
@@ -20,11 +22,16 @@ const TARGET_STOCK: readonly number[] = [
   18, // Pescado
   28, // Comida
   12, // Pieles
-  100, // Monedas
+  100, // Monedas (CV)
+  14, // Gasolina
+  14, // Vino
 ];
 
 export class MarketSystem {
   readonly prices = new Int32Array(RESOURCE_COUNT);
+  /** Regional currency value (Corona de Valdecuervo - CV), fluctuating dynamically 0.65..1.85 */
+  currencyValue = 1.0;
+  tradeVolumeWindow = 0;
 
   constructor() {
     for (let i = 0; i < RESOURCE_COUNT; i++) {
@@ -32,7 +39,9 @@ export class MarketSystem {
     }
   }
 
-  recomputePrices(ledger: ResourceLedger): void {
+  recomputePrices(ledger: ResourceLedger, hasTradeHall = false, powerOnline = false): void {
+    let supplyIndex = 0;
+    let counted = 0;
     for (let r = 0; r < RESOURCE_COUNT; r++) {
       if (r === ResourceId.Monedas) {
         this.prices[r] = 1;
@@ -46,7 +55,17 @@ export class MarketSystem {
       const ratio = target / Math.max(2, stock);
       const raw = Math.round(base * Math.pow(ratio, 0.55));
       this.prices[r] = Math.max(1, Math.min(base * 3, raw));
+      supplyIndex += Math.min(1.6, stock / Math.max(1, target));
+      counted++;
     }
+
+    // Real regional currency valuation (Corona de Valdecuervo - CV) backed by goods, TradeHall & power uptime!
+    const avgSupply = counted > 0 ? supplyIndex / counted : 0.8;
+    const tradeBonus = Math.min(0.28, this.tradeVolumeWindow * 0.014);
+    const infraBonus = (hasTradeHall ? 0.18 : 0) + (powerOnline ? 0.14 : 0);
+    const targetVal = Math.max(0.65, Math.min(1.85, 0.72 + avgSupply * 0.42 + tradeBonus + infraBonus));
+    this.currencyValue = Math.round((this.currencyValue * 0.85 + targetVal * 0.15) * 100) / 100;
+    this.tradeVolumeWindow = Math.max(0, this.tradeVolumeWindow * 0.94);
   }
 
   getPrice(resource: ResourceId): number {
@@ -95,6 +114,7 @@ export class MarketSystem {
       ledger.transfer('MARKET_STALL', 'TOWN_TREASURY', ResourceId.Monedas, tax, tick, 'Tasa municipal');
     }
 
+    this.tradeVolumeWindow += qty;
     this.recomputePrices(ledger);
     return { coinsEarned: net, taxPaid: tax, fair: unitPrice >= (BASE_PRICES[resource] ?? 2) - 1 };
   }

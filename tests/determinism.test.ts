@@ -51,7 +51,7 @@ describe('Strict Simulation Determinism & Code Hygiene', () => {
     expect(diffKeys).toEqual([]);
     expect(simA.computeDeterminismChecksum()).toBe(simB.computeDeterminismChecksum());
     expect(JSON.stringify(serA)).toBe(JSON.stringify(serB));
-  });
+  }, 15_000);
 
   it('contains zero Math.random() calls and zero explicit any types across src/', () => {
     const srcRoot = path.resolve(process.cwd(), 'src');

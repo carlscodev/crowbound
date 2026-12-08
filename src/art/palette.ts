@@ -27,48 +27,48 @@ export function computeDayLighting(dayTime: number, season: number): DayLighting
   // dayTime: 0.0=midnight, 0.25=dawn (06:00), 0.50=noon (12:00), 0.75=dusk (18:00)
   const t = ((dayTime % 1) + 1) % 1;
 
-  const nightAmb: [number, number, number] = [0.22, 0.27, 0.40];
-  const dawnAmb: [number, number, number] = [0.64, 0.56, 0.52];
-  const dayAmb: [number, number, number] = season === 3 ? [0.66, 0.70, 0.76] : [0.64, 0.67, 0.62];
-  const duskAmb: [number, number, number] = [0.58, 0.45, 0.44];
+  const nightAmb: [number, number, number] = [0.24, 0.30, 0.46];
+  const dawnAmb: [number, number, number] = [0.80, 0.56, 0.46];
+  const dayAmb: [number, number, number] = season === 3 ? [0.66, 0.70, 0.76] : [0.64, 0.68, 0.62];
+  const duskAmb: [number, number, number] = [0.74, 0.40, 0.44];
 
-  const nightSun: [number, number, number] = [0.22, 0.29, 0.46]; // Cool moonlight
-  const dawnSun: [number, number, number] = [1.0, 0.76, 0.54];
+  const nightSun: [number, number, number] = [0.30, 0.38, 0.58]; // Crisp luminous moonlight
+  const dawnSun: [number, number, number] = [1.0, 0.66, 0.34]; // Warm golden-apricot sunrise
   const daySun: [number, number, number] = season === 2 ? [1.0, 0.90, 0.76] : [1.0, 0.96, 0.88];
-  const duskSun: [number, number, number] = [0.98, 0.64, 0.44];
+  const duskSun: [number, number, number] = [1.0, 0.44, 0.22]; // Fiery coral-amber sunset
 
   let ambientColor: [number, number, number];
   let sunColor: [number, number, number];
   let nightFactor: number;
 
-  if (t < 0.18) {
+  if (t < 0.16) {
     ambientColor = nightAmb;
     sunColor = nightSun;
     nightFactor = 1;
-  } else if (t < 0.30) {
-    const k = (t - 0.18) / 0.12;
+  } else if (t < 0.28) {
+    const k = (t - 0.16) / 0.12;
     ambientColor = lerp3(nightAmb, dawnAmb, k);
     sunColor = lerp3(nightSun, dawnSun, k);
-    nightFactor = 1 - k * 0.85;
-  } else if (t < 0.42) {
-    const k = (t - 0.30) / 0.12;
+    nightFactor = 1 - k * 0.86;
+  } else if (t < 0.40) {
+    const k = (t - 0.28) / 0.12;
     ambientColor = lerp3(dawnAmb, dayAmb, k);
     sunColor = lerp3(dawnSun, daySun, k);
-    nightFactor = Math.max(0, 0.15 * (1 - k));
-  } else if (t < 0.68) {
+    nightFactor = Math.max(0, 0.14 * (1 - k));
+  } else if (t < 0.64) {
     ambientColor = dayAmb;
     sunColor = daySun;
     nightFactor = 0;
-  } else if (t < 0.80) {
-    const k = (t - 0.68) / 0.12;
+  } else if (t < 0.77) {
+    const k = (t - 0.64) / 0.13;
     ambientColor = lerp3(dayAmb, duskAmb, k);
     sunColor = lerp3(daySun, duskSun, k);
-    nightFactor = k * 0.55;
-  } else if (t < 0.90) {
-    const k = (t - 0.80) / 0.10;
+    nightFactor = k * 0.48;
+  } else if (t < 0.89) {
+    const k = (t - 0.77) / 0.12;
     ambientColor = lerp3(duskAmb, nightAmb, k);
     sunColor = lerp3(duskSun, nightSun, k);
-    nightFactor = 0.55 + k * 0.45;
+    nightFactor = 0.48 + k * 0.52;
   } else {
     ambientColor = nightAmb;
     sunColor = nightSun;
@@ -77,16 +77,16 @@ export function computeDayLighting(dayTime: number, season: number): DayLighting
 
   // Sun arcs smoothly from East (+x) to West (-x) across the day; moon takes over at night
   let sunAngle: number;
-  if (t >= 0.22 && t <= 0.82) {
-    sunAngle = ((t - 0.22) / 0.60) * Math.PI;
+  if (t >= 0.20 && t <= 0.82) {
+    sunAngle = ((t - 0.20) / 0.62) * Math.PI;
   } else {
     const nt = t > 0.82 ? t - 0.82 : t + 0.18;
-    sunAngle = (nt / 0.40) * Math.PI;
+    sunAngle = (nt / 0.38) * Math.PI;
   }
 
-  const lx = Math.cos(sunAngle) * 0.78;
-  const ly = -0.35 - Math.sin(sunAngle) * 0.28;
-  const lz = 0.42 + Math.sin(sunAngle) * 0.52;
+  const lx = Math.cos(sunAngle) * 0.88;
+  const ly = -0.32 - Math.sin(sunAngle) * 0.26;
+  const lz = 0.22 + Math.sin(sunAngle) * 0.72;
   const invLen = 1 / Math.hypot(lx, ly, lz);
 
   const lanternStrength = Math.max(0, Math.min(1, (nightFactor - 0.22) / 0.55));

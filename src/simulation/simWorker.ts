@@ -191,6 +191,24 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         engine.applyLlmDirectives(msg.directives);
         break;
       }
+      case 'applyAiConversation': {
+        if (!engine) break;
+        engine.applyAiConversation(msg.speakerAId, msg.speakerBId, msg.lineA, msg.lineB, msg.source);
+        sendSnapshot();
+        break;
+      }
+      case 'declareHoliday': {
+        if (!engine) break;
+        engine.declareHoliday();
+        sendSnapshot();
+        break;
+      }
+      case 'setDayTime': {
+        if (!engine) break;
+        engine.setDayTime(msg.dayTime);
+        sendSnapshot();
+        break;
+      }
       case 'recordPlayerChat': {
         if (!engine) break;
         engine.recordPlayerChat(msg.targetKind, msg.targetId);

@@ -32,7 +32,7 @@ export const DEFAULT_LLM_MODEL = 'deepseek/deepseek-v4.1-flash-1017-free';
 export const LLM_TEMPERATURE = 0.92;
 export const LLM_MAX_TOKENS = 1400;
 export const LLM_TIMEOUT_MS = 40000;
-export const LLM_INTERVAL_MS = 3500;
+export const LLM_INTERVAL_MS = 10000;
 export const LLM_BATCH_SIZE = 4;
 
 interface ChatCompletionResponse {
@@ -232,7 +232,7 @@ export class LlmBrain {
       });
 
       if (!response.ok) {
-        this.recordFailure();
+        this.recordFailure(response.status);
         return null;
       }
 
@@ -249,8 +249,12 @@ export class LlmBrain {
     }
   }
 
-  private recordFailure(): void {
-    this.backoffMs = this.backoffMs === 0 ? 5000 : Math.min(45000, this.backoffMs * 2);
+  private recordFailure(status?: number): void {
+    if (status === 429) {
+      this.backoffMs = Math.max(40000, this.backoffMs * 2);
+    } else {
+      this.backoffMs = this.backoffMs === 0 ? 6000 : Math.min(45000, this.backoffMs * 2);
+    }
     this.nextAllowedAtMs = Date.now() + this.backoffMs;
   }
 
@@ -421,6 +425,55 @@ export class LlmBrain {
         : { reply: localFallback, source: 'local' };
     } finally {
       this.chatInFlight = false;
+    }
+  }
+
+  /**
+   * Real live AI 2-citizen conversation: each citizen has their OWN private knowledge & personality!
+   * Citizen B does NOT know what Citizen A experienced until Citizen A says it aloud.
+   */
+  async converseBetweenCitizens(
+    citizenA: CitizenSnapshot,
+    citizenB: CitizenSnapshot,
+    privateContextA: readonly string[],
+    privateContextB: readonly string[],
+    snapshot: WorldSnapshot,
+  ): Promise<{ lineA: string; lineB: string; source: 'remote' } | null> {
+    if (!this.isRemoteReady() || this.inFlight) return null;
+    if (Date.now() < this.nextAllowedAtMs) return null;
+
+    this.inFlight = true;
+    this.nextAllowedAtMs = Date.now() + LLM_INTERVAL_MS;
+
+    try {
+      const systemPrompt =
+        'Simulas un diálogo breve y 100% natural en español entre DOS aldeanos con MENTES SEPARADAS. ' +
+        'Cada aldeano SOLO sabe sus propias vivencias privadas y responde según su propio carácter, oficio, ahorros en CV y estado de ánimo. ' +
+        'NO repitas frases hechas ni compartas secretos que el otro no ha dicho. ' +
+        'Responde SOLO JSON válido sin markdown ni emojis: {"diceA":"frase natural max 14 palabras","diceB":"respuesta directa de B max 14 palabras"}.';
+
+      const userPrompt =
+        `Villa ${snapshot.settlementName}, Día ${snapshot.day}, Moneda=${snapshot.currencyValue.toFixed(2)} CV, ` +
+        `Electricidad=${snapshot.powerGridOnline ? 'encendida' : 'apagada'}, Fiesta=${snapshot.isHoliday ? snapshot.holidayName : 'día laboral'}.\n` +
+        `ALDEANO A: ${citizenA.name} (${ROLES[citizenA.role]}, Valentía=${citizenA.traits[0]}, Diligencia=${citizenA.traits[1]}, Sociable=${citizenA.traits[2]}, Ahorrador=${citizenA.traits[3]}).\n` +
+        `Mente privada de A:\n- ${privateContextA.join('\n- ')}\n` +
+        `ALDEANO B: ${citizenB.name} (${ROLES[citizenB.role]}, Valentía=${citizenB.traits[0]}, Diligencia=${citizenB.traits[1]}, Sociable=${citizenB.traits[2]}, Ahorrador=${citizenB.traits[3]}).\n` +
+        `Mente privada de B:\n- ${privateContextB.join('\n- ')}\n` +
+        `Genera el diálogo real donde A habla a B y B responde desde su propia mente. SOLO JSON.`;
+
+      const raw = await this.postChat(systemPrompt, userPrompt, 24000);
+      if (!raw) return null;
+
+      const parsed = extractJson(raw);
+      if (!parsed) return null;
+
+      const lineA = sanitizeBalloonSpeech(typeof parsed.diceA === 'string' ? parsed.diceA : '', '');
+      const lineB = sanitizeBalloonSpeech(typeof parsed.diceB === 'string' ? parsed.diceB : '', '');
+      if (lineA.length < 4 || lineB.length < 4) return null;
+
+      return { lineA, lineB, source: 'remote' };
+    } finally {
+      this.inFlight = false;
     }
   }
 }

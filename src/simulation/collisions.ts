@@ -47,6 +47,16 @@ export function getBuildingCollisionRadius(kind: BuildingKind, level: number, is
       return 1.20;
     case BuildingKind.Bridge:
       return 0; // Walkable river bridge
+    case BuildingKind.PowerPlant:
+      return 1.18;
+    case BuildingKind.ElectricLamp:
+      return 0.24;
+    case BuildingKind.Headquarters:
+      return 1.32;
+    case BuildingKind.TradeHall:
+      return 1.24;
+    case BuildingKind.Bench:
+      return 0.42;
     default:
       return 0.6;
   }
@@ -119,6 +129,7 @@ export function resolveEntityCollisions(
     idx: number,
     unitRadius: number,
     isFriendly: boolean,
+    ignoreBuildingId = -1,
   ): void => {
     let x = xArr[idx] ?? 0;
     let y = yArr[idx] ?? 0;
@@ -127,46 +138,55 @@ export function resolveEntityCollisions(
     const gcx = Math.floor(x * 0.5);
     const gcy = Math.floor(y * 0.5);
 
-    for (let oy = -1; oy <= 1; oy++) {
-      for (let ox = -1; ox <= 1; ox++) {
-        const bucket = bldGrid.get(cellKey(gcx + ox, gcy + oy));
-        if (!bucket) continue;
-        for (let i = 0; i < bucket.length; i++) {
-          const b = bucket[i]!;
-          const kind = (ecs.bldKind[b] ?? 0) as BuildingKind;
-          const bRad = getBuildingCollisionRadius(kind, ecs.bldLevel[b] ?? 1, isFriendly);
-          if (bRad <= 0) continue;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const bucket = bldGrid.get(cellKey(gcx + ox, gcy + oy));
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            const b = bucket[i]!;
+            if (b === ignoreBuildingId) continue;
+            const kind = (ecs.bldKind[b] ?? 0) as BuildingKind;
+            const bRad = getBuildingCollisionRadius(kind, ecs.bldLevel[b] ?? 1, isFriendly);
+            if (bRad <= 0) continue;
 
-          const bx = ecs.bldX[b] ?? 0;
-          const by = ecs.bldY[b] ?? 0;
-          const dx = x - bx;
-          const dy = y - by;
-          const minD = bRad + unitRadius;
-          const d2 = dx * dx + dy * dy;
+            const bx = ecs.bldX[b] ?? 0;
+            const by = ecs.bldY[b] ?? 0;
+            const dx = x - bx;
+            const dy = y - by;
+            const minD = bRad + unitRadius;
+            const d2 = dx * dx + dy * dy;
 
-          if (d2 < minD * minD) {
-            if (d2 < 0.0001) {
-              x += minD;
-            } else {
-              const d = Math.sqrt(d2);
-              const overlap = minD - d;
-              x += (dx / d) * overlap;
-              y += (dy / d) * overlap;
+            if (d2 < minD * minD) {
+              if (d2 < 0.0001) {
+                x += minD;
+              } else {
+                const d = Math.sqrt(d2);
+                const overlap = minD - d;
+                x += (dx / d) * overlap;
+                y += (dy / d) * overlap;
+              }
+              moved = true;
             }
-            moved = true;
           }
         }
       }
+      if (pass === 0 && !moved) break;
     }
 
-    if ((tick + idx) % 4 === 0) {
+    if ((tick + idx) % 2 === 0) {
       const sample = chunks.sampleTile(x, y, tick);
-      if (sample.prop === PropKind.RockOutcrop) {
+      if (
+        sample.prop === PropKind.RockOutcrop ||
+        sample.prop === PropKind.OakTree ||
+        sample.prop === PropKind.PineTree ||
+        sample.prop === PropKind.BirchTree
+      ) {
         const rx = Math.floor(x) + 0.5;
         const ry = Math.floor(y) + 0.5;
         const dx = x - rx;
         const dy = y - ry;
-        const minD = 0.42 + unitRadius;
+        const minD = (sample.prop === PropKind.RockOutcrop ? 0.42 : 0.34) + unitRadius;
         const d2 = dx * dx + dy * dy;
         if (d2 < minD * minD && d2 > 0.0001) {
           const d = Math.sqrt(d2);
@@ -183,10 +203,81 @@ export function resolveEntityCollisions(
     }
   };
 
+  // Strict solid citizen-vs-citizen separation so no two people ever clip inside each other
+  const activeCitizens: number[] = [];
   for (let c = 0; c < ecs.citizenCount; c++) {
     if ((ecs.citizenActive[c] ?? 0) === 1 && (ecs.citizenInsideHome[c] ?? 0) === 0) {
-      pushEntity(ecs.citizenX, ecs.citizenY, c, 0.28, true);
+      activeCitizens.push(c);
     }
+  }
+  for (let i = 0; i < activeCitizens.length; i++) {
+    const a = activeCitizens[i]!;
+    if ((ecs.citizenBenchId[a] ?? -1) >= 0) continue;
+    let ax = ecs.citizenX[a] ?? 0;
+    let ay = ecs.citizenY[a] ?? 0;
+    for (let j = i + 1; j < activeCitizens.length; j++) {
+      const b = activeCitizens[j]!;
+      const bx = ecs.citizenX[b] ?? 0;
+      const by = ecs.citizenY[b] ?? 0;
+      const dx = ax - bx;
+      const dy = ay - by;
+      const minD = 0.54;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < minD * minD) {
+        const d = d2 > 0.0001 ? Math.sqrt(d2) : 0.01;
+        const nx = d2 > 0.0001 ? dx / d : ((a + b) % 2 === 0 ? 1 : -1);
+        const ny = d2 > 0.0001 ? dy / d : 0;
+        const push = (minD - d) * 0.5;
+        const bSeated = (ecs.citizenBenchId[b] ?? -1) >= 0;
+        const nextAx = ax + nx * (bSeated ? push * 2 : push);
+        const nextAy = ay + ny * (bSeated ? push * 2 : push);
+        if (!chunks.isWater(nextAx, nextAy, tick)) {
+          ax = nextAx;
+          ay = nextAy;
+          ecs.citizenX[a] = ax;
+          ecs.citizenY[a] = ay;
+        }
+        if (!bSeated) {
+          const nextBx = bx - nx * push;
+          const nextBy = by - ny * push;
+          if (!chunks.isWater(nextBx, nextBy, tick)) {
+            ecs.citizenX[b] = nextBx;
+            ecs.citizenY[b] = nextBy;
+          }
+        }
+      }
+    }
+  }
+
+  // Solid citizen-vs-carriage separation (never walk through horses or supply carts!)
+  for (let k = 0; k < ecs.carriageCount; k++) {
+    if ((ecs.cartActive[k] ?? 0) === 0) continue;
+    const kx = ecs.cartX[k] ?? 0;
+    const ky = ecs.cartY[k] ?? 0;
+    for (let i = 0; i < activeCitizens.length; i++) {
+      const c = activeCitizens[i]!;
+      if ((ecs.citizenBenchId[c] ?? -1) >= 0) continue;
+      const cx = ecs.citizenX[c] ?? 0;
+      const cy = ecs.citizenY[c] ?? 0;
+      const dx = cx - kx;
+      const dy = cy - ky;
+      const minD = 0.86;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < minD * minD && d2 > 0.0001) {
+        const d = Math.sqrt(d2);
+        const nx = cx + (dx / d) * (minD - d);
+        const ny = cy + (dy / d) * (minD - d);
+        if (!chunks.isWater(nx, ny, tick)) {
+          ecs.citizenX[c] = nx;
+          ecs.citizenY[c] = ny;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < activeCitizens.length; i++) {
+    const c = activeCitizens[i]!;
+    pushEntity(ecs.citizenX, ecs.citizenY, c, 0.28, true, ecs.citizenBenchId[c] ?? -1);
   }
   for (let r = 0; r < ecs.raiderCount; r++) {
     if ((ecs.raiderActive[r] ?? 0) === 1) {

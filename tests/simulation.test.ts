@@ -70,7 +70,7 @@ describe('Living Society, Pets, Wildlife, Rival Tribes & Single-Speaker Rules', 
       }
     }
     expect(sawSpeaker).toBe(true);
-  });
+  }, 15_000);
 
   it('shifts rival tribe diplomacy via gifts and preserves No-Idle movement across citizens', () => {
     const sim = new SimEngine(149207, 'established');

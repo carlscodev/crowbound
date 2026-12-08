@@ -1,5 +1,6 @@
 import {
   BuildingKind,
+  CitizenActivity,
   EmotionId,
   HOUSE_TIERS,
   HeldItemKind,
@@ -58,11 +59,54 @@ function findBuildingByKind(
 
 function findIncompleteBuilding(ecs: EcsWorld): { id: number; x: number; y: number } | null {
   for (let b = 0; b < ecs.buildingCount; b++) {
-    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldStage[b] ?? 0) < 3) {
+    if (
+      (ecs.bldActive[b] ?? 0) === 1 &&
+      (ecs.bldKind[b] ?? 0) !== BuildingKind.WheatFarm &&
+      (ecs.bldStage[b] ?? 0) < 3
+    ) {
       return { id: b, x: ecs.bldX[b] ?? 0, y: ecs.bldY[b] ?? 0 };
     }
   }
   return null;
+}
+
+function findUnoccupiedBench(ecs: EcsWorld, cx: number, cy: number): { id: number; x: number; y: number } | null {
+  let best: { id: number; x: number; y: number } | null = null;
+  let bestD2 = 16 * 16;
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) !== 1 || (ecs.bldKind[b] ?? 0) !== BuildingKind.Bench) continue;
+    let occupied = false;
+    for (let c = 0; c < ecs.citizenCount; c++) {
+      if ((ecs.citizenActive[c] ?? 0) === 1 && (ecs.citizenBenchId[c] ?? -1) === b) {
+        occupied = true;
+        break;
+      }
+    }
+    if (occupied) continue;
+    const bx = ecs.bldX[b] ?? 0;
+    const by = ecs.bldY[b] ?? 0;
+    const d2 = (bx - cx) * (bx - cx) + (by - cy) * (by - cy);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = { id: b, x: bx, y: by };
+    }
+  }
+  return best;
+}
+
+function findDryWheatFarm(ecs: EcsWorld): { id: number; x: number; y: number; progress: number } | null {
+  let best: { id: number; x: number; y: number; progress: number } | null = null;
+  let lowest = 92;
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.WheatFarm) {
+      const p = ecs.bldProgress[b] ?? 15;
+      if (p < lowest) {
+        lowest = p;
+        best = { id: b, x: ecs.bldX[b] ?? 0, y: ecs.bldY[b] ?? 0, progress: p };
+      }
+    }
+  }
+  return best;
 }
 
 function isOnBridge(ecs: EcsWorld, wx: number, wy: number): boolean {
@@ -204,12 +248,18 @@ function resourceToHeldItem(res: ResourceId): HeldItemKind {
       return HeldItemKind.Food;
     case ResourceId.Pieles:
       return HeldItemKind.Pelts;
+    case ResourceId.Gasolina:
+      return HeldItemKind.FuelCan;
+    case ResourceId.Vino:
+      return HeldItemKind.WineGoblet;
     default:
       return HeldItemKind.None;
   }
 }
 
 function syncCitizenHeldItem(ecs: EcsWorld, c: number, isNight: boolean): void {
+  const act = (ecs.citizenActivity[c] ?? CitizenActivity.None) as CitizenActivity;
+  const waterLvl = ecs.citizenWaterLevel[c] ?? 0;
   const carryQty = ecs.citizenCarryQty[c] ?? 0;
   const carryType = (ecs.citizenCarryType[c] ?? 0) as ResourceId;
   const intent = (ecs.citizenIntention[c] ?? IntentionId.Pasear) as IntentionId;
@@ -223,6 +273,32 @@ function syncCitizenHeldItem(ecs: EcsWorld, c: number, isNight: boolean): void {
     onExpedition ||
     (isNight && (role === RoleId.Guardia || isChosen || intent === IntentionId.Patrullar || intent === IntentionId.Pelear));
   ecs.citizenHasTorch[c] = needsTorch ? 1 : 0;
+
+  // Priority 0: Live animated activity props (Water Bucket, Wine Goblet, Eating Food, Fishing Rod, Fuel Can)
+  if (act === CitizenActivity.WaterCrops || waterLvl > 0.02) {
+    ecs.citizenHeldItem[c] = HeldItemKind.WaterBucket;
+    return;
+  }
+  if (act === CitizenActivity.DrinkWine) {
+    ecs.citizenHeldItem[c] = HeldItemKind.WineGoblet;
+    return;
+  }
+  if (act === CitizenActivity.RefuelPlant) {
+    ecs.citizenHeldItem[c] = HeldItemKind.FuelCan;
+    return;
+  }
+  if (act === CitizenActivity.EatFast) {
+    ecs.citizenHeldItem[c] = HeldItemKind.Food;
+    return;
+  }
+  if (act === CitizenActivity.EatSlow) {
+    ecs.citizenHeldItem[c] = HeldItemKind.Meat;
+    return;
+  }
+  if (act === CitizenActivity.FishEasy || act === CitizenActivity.FishHard) {
+    ecs.citizenHeldItem[c] = HeldItemKind.FishingRod;
+    return;
+  }
 
   // Priority 1: Physically carrying harvested goods / food / stone / wood / ore in hands
   if (carryQty > 0) {
@@ -446,6 +522,8 @@ export function stepCitizensSimulation(
   taxRate: number,
   palisadeRadius: number,
   audioEvents: AudioCue[],
+  isHoliday = false,
+  powerFuelPct = 100,
 ): void {
   tickVillageTheaters(ecs, tick);
 
@@ -462,6 +540,7 @@ export function stepCitizensSimulation(
     assignHomelessToOpenHouses(ecs);
   }
   const incompleteSite = findIncompleteBuilding(ecs);
+  const dryFarm = findDryWheatFarm(ecs);
   const hallPos = findBuildingByKind(ecs, BuildingKind.TownHall, 0, 0);
   const marketPos = findBuildingByKind(ecs, BuildingKind.MarketStall, hallPos.x + 2.8, hallPos.y + 1.4);
   const granaryPos = findBuildingByKind(ecs, BuildingKind.Granary, hallPos.x - 2.6, hallPos.y - 1.8);
@@ -471,6 +550,9 @@ export function stepCitizensSimulation(
   const tavernPos = findBuildingByKind(ecs, BuildingKind.Tavern, -9999, -9999);
   const wellPos = findBuildingByKind(ecs, BuildingKind.Well, -9999, -9999);
   const smithyPos = findBuildingByKind(ecs, BuildingKind.Smithy, -9999, -9999);
+  const powerPlantPos = findBuildingByKind(ecs, BuildingKind.PowerPlant, -9999, -9999);
+  const tradeHallPos = findBuildingByKind(ecs, BuildingKind.TradeHall, -9999, -9999);
+  const hqPos = findBuildingByKind(ecs, BuildingKind.Headquarters, -9999, -9999);
 
   for (let c = 0; c < ecs.citizenCount; c++) {
     if ((ecs.citizenActive[c] ?? 0) === 0) continue;
@@ -533,6 +615,93 @@ export function stepCitizensSimulation(
       }
     }
 
+    // 0b. Active Expressive Citizen Animations (Eating fast/slow, Pouring Water Bucket drop-by-drop, Complex Fishing, Sitting on Bench, Drinking Wine, Refueling PowerPlant)
+    const curAct = (ecs.citizenActivity[c] ?? CitizenActivity.None) as CitizenActivity;
+    const actTicks = ecs.citizenActivityTicks[c] ?? 0;
+    if (curAct !== CitizenActivity.None && actTicks > 0 && !onExpedition) {
+      const nextActTicks = actTicks - 1;
+      ecs.citizenActivityTicks[c] = nextActTicks;
+      ecs.citizenVx[c] = 0;
+      ecs.citizenVy[c] = 0;
+
+      if (curAct === CitizenActivity.EatFast) {
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + SIM_DT * 14.5) % (Math.PI * 2);
+        ecs.citizenActionSwing[c] = 0.55 + Math.sin(tick * 0.9) * 0.45;
+      } else if (curAct === CitizenActivity.EatSlow) {
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + SIM_DT * 4.2) % (Math.PI * 2);
+        ecs.citizenActionSwing[c] = 0.25 + Math.max(0, Math.sin(tick * 0.22)) * 0.55;
+        ecs.needFatigue[c] = clamp100((ecs.needFatigue[c] ?? 65) + 0.12);
+      } else if (curAct === CitizenActivity.WaterCrops) {
+        // Pour visible falling 3D blue water droplets down to the very last drop!
+        const lvl = Math.max(0, (ecs.citizenWaterLevel[c] ?? 1) - 1 / 62);
+        ecs.citizenWaterLevel[c] = lvl;
+        ecs.citizenActionSwing[c] = 0.85;
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + SIM_DT * 4.0) % (Math.PI * 2);
+        if (lvl > 0.02 && tick % 2 === 0) {
+          const face = ecs.citizenFacing[c] ?? 1;
+          const pourX = cx + face * 0.42;
+          const pourY = cy + 0.16;
+          ecs.spawnWaterDrop(
+            pourX,
+            pourY,
+            0.78,
+            face * (0.45 + ((tick + c) % 3) * 0.12),
+            (((tick * 7 + c) % 5) - 2) * 0.14,
+            -0.35,
+            13,
+          );
+        }
+        if (nextActTicks === 0 && dryFarm && Math.hypot(cx - dryFarm.x, cy - dryFarm.y) < 3.2) {
+          const curP = ecs.bldProgress[dryFarm.id] ?? 15;
+          const nextP = Math.min(98, curP + 30);
+          ecs.bldProgress[dryFarm.id] = nextP;
+          ecs.bldStage[dryFarm.id] = nextP >= 90 ? 3 : nextP >= 58 ? 2 : nextP >= 28 ? 1 : 0;
+          ecs.citizenWaterLevel[c] = 0;
+          ecs.citizenIntentUntil[c] = 0;
+        }
+      } else if (curAct === CitizenActivity.FishEasy) {
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + SIM_DT * 3.2) % (Math.PI * 2);
+        ecs.citizenActionSwing[c] = 0.2 + Math.sin(tick * 0.25) * 0.18;
+        if ((tick + c) % 24 === 0) {
+          ecs.spawnWaterRipple(cx + (ecs.citizenFacing[c] ?? 1) * 1.15, cy + 0.15, tick, 0.58);
+        }
+      } else if (curAct === CitizenActivity.FishHard) {
+        // Hard big-fish tug-of-war struggle: rapid rod jerks & splashing water rings!
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + SIM_DT * 13.0) % (Math.PI * 2);
+        ecs.citizenActionSwing[c] = 0.65 + Math.sin(tick * 1.15) * 0.35;
+        if ((tick + c) % 7 === 0) {
+          ecs.spawnWaterRipple(cx + (ecs.citizenFacing[c] ?? 1) * 1.25, cy + ((tick % 3) - 1) * 0.25, tick, 1.15);
+        }
+      } else if (curAct === CitizenActivity.SitBench || curAct === CitizenActivity.DrinkWine) {
+        const bid = ecs.citizenBenchId[c] ?? -1;
+        if (bid >= 0 && (ecs.bldActive[bid] ?? 0) === 1) {
+          ecs.citizenX[c] = ecs.bldX[bid] ?? cx;
+          ecs.citizenY[c] = (ecs.bldY[bid] ?? cy) + 0.06;
+          ecs.citizenFacing[c] = 1;
+        }
+        ecs.needFatigue[c] = clamp100((ecs.needFatigue[c] ?? 65) + 0.32);
+        ecs.needSocial[c] = clamp100((ecs.needSocial[c] ?? 65) + 0.25);
+        if (curAct === CitizenActivity.DrinkWine) {
+          ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + SIM_DT * 3.8) % (Math.PI * 2);
+          ecs.citizenActionSwing[c] = 0.3 + Math.max(0, Math.sin(tick * 0.28)) * 0.6;
+          ecs.citizenEmotion[c] = EmotionId.Alegre;
+        }
+      } else if (curAct === CitizenActivity.RefuelPlant) {
+        ecs.citizenActionSwing[c] = 0.7;
+        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + SIM_DT * 5.0) % (Math.PI * 2);
+      }
+
+      if (nextActTicks === 0) {
+        ecs.citizenActivity[c] = CitizenActivity.None;
+        ecs.citizenBenchId[c] = -1;
+        ecs.citizenWaterLevel[c] = 0;
+        ecs.citizenIntentUntil[c] = 0;
+      }
+      syncCitizenHeldItem(ecs, c, isNight);
+      ecs.citizenEmotion[c] = computeCitizenEmotion(ecs, c, tick);
+      continue;
+    }
+
     // Decay animated tool/weapon swing & mood momentum smoothly
     const swing = ecs.citizenActionSwing[c] ?? 0;
     if (swing > 0) ecs.citizenActionSwing[c] = Math.max(0, swing - SIM_DT * 3.2);
@@ -551,16 +720,17 @@ export function stepCitizensSimulation(
     ecs.needSafety[c] = clamp100((ecs.needSafety[c] ?? 80) + (insidePalisade ? 0.028 : -0.012));
     ecs.needSocial[c] = clamp100((ecs.needSocial[c] ?? 70) - 0.008);
 
-    // Eating real food from market/granary when hungry
-    if ((ecs.needHunger[c] ?? 75) < 42 && (tick + c) % 40 === 0) {
+    // Eating real food from market/granary when hungry -> fast snacking vs slow hearty meal animation!
+    if ((ecs.needHunger[c] ?? 75) < 46 && (tick + c) % 36 === 0) {
       const foodKinds: readonly ResourceId[] = [ResourceId.Comida, ResourceId.Pescado, ResourceId.Carne];
       let ate = false;
+      let ateFoodKind: ResourceId = ResourceId.Comida;
       for (const fk of foodKinds) {
         const res = market.buyFromMarket(ledger, fk, 1, ecs.citizenCoin[c] ?? 0, tick);
         if (res.bought > 0) {
           ecs.citizenCoin[c] = Math.max(0, (ecs.citizenCoin[c] ?? 0) - res.cost);
           ledger.transfer('CITIZEN_WALLET', 'WORLD_SINK', fk, 1, tick, 'Alimentación diaria');
-          ecs.needHunger[c] = clamp100((ecs.needHunger[c] ?? 40) + 46);
+          ecs.needHunger[c] = clamp100((ecs.needHunger[c] ?? 40) + (fk === ResourceId.Carne ? 52 : 44));
           ecs.citizenHealth[c] = clamp100((ecs.citizenHealth[c] ?? 90) + 6);
           ecs.memories.addCitizenMemory(
             c,
@@ -571,6 +741,7 @@ export function stepCitizensSimulation(
             res.cost,
           );
           ate = true;
+          ateFoodKind = fk;
           break;
         }
       }
@@ -579,9 +750,16 @@ export function stepCitizensSimulation(
           if (ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', fk, 1, tick, 'Ración comunal')) {
             ecs.needHunger[c] = clamp100((ecs.needHunger[c] ?? 40) + 38);
             ate = true;
+            ateFoodKind = fk;
             break;
           }
         }
+      }
+      if (ate) {
+        // Quick berry/bread snack -> fast chewing animation; hearty roast meat/fish -> slow unhurried meal!
+        const isHearty = ateFoodKind === ResourceId.Carne || ateFoodKind === ResourceId.Pescado;
+        ecs.citizenActivity[c] = isHearty ? CitizenActivity.EatSlow : CitizenActivity.EatFast;
+        ecs.citizenActivityTicks[c] = isHearty ? 92 : 42;
       }
     }
 
@@ -689,9 +867,49 @@ export function stepCitizensSimulation(
 
       if (carryQty > 0 && nextIntent !== IntentionId.Pelear) {
         const isFood = carryType === ResourceId.Carne || carryType === ResourceId.Pescado || carryType === ResourceId.Comida;
-        const dropPos = nextCitizenRand(ecs, c) < 0.58 ? marketPos : isFood ? granaryPos : lumberPos;
+        const dropPos =
+          tradeHallPos.id >= 0 && nextCitizenRand(ecs, c) < 0.45
+            ? tradeHallPos
+            : nextCitizenRand(ecs, c) < 0.58
+              ? marketPos
+              : isFood
+                ? granaryPos
+                : lumberPos;
         ecs.citizenTargetX[c] = dropPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.1;
         ecs.citizenTargetY[c] = dropPos.y + 1.15;
+      } else if (
+        !hasThreat &&
+        powerPlantPos.id >= 0 &&
+        powerFuelPct < 65 &&
+        ledger.getBalance('TOWN_TREASURY', ResourceId.Gasolina) > 0 &&
+        whimRoll < 0.24
+      ) {
+        // Carry a Gasolina fuel canister to maintain the Power Plant!
+        ecs.citizenTargetX[c] = powerPlantPos.x + 0.5;
+        ecs.citizenTargetY[c] = powerPlantPos.y + 1.35;
+        ecs.citizenIntention[c] = IntentionId.Trabajar;
+        ecs.citizenHeldItem[c] = HeldItemKind.FuelCan;
+      } else if (
+        !hasThreat &&
+        !isNight &&
+        (isHoliday || dayTime > 0.68) &&
+        whimRoll < (isHoliday ? 0.52 : 0.24)
+      ) {
+        // Holiday / evening wine celebration at Tavern or Plaza Benches!
+        const freeBench = findUnoccupiedBench(ecs, cx, cy);
+        if (freeBench && nextCitizenRand(ecs, c) < 0.58) {
+          ecs.citizenTargetX[c] = freeBench.x;
+          ecs.citizenTargetY[c] = freeBench.y + 0.2;
+          ecs.citizenIntention[c] = IntentionId.Celebrar;
+        } else if (tavernPos.id >= 0) {
+          ecs.citizenTargetX[c] = tavernPos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.2;
+          ecs.citizenTargetY[c] = tavernPos.y + 1.45;
+          ecs.citizenIntention[c] = IntentionId.Celebrar;
+        } else {
+          ecs.citizenTargetX[c] = hallPos.x + (nextCitizenRand(ecs, c) - 0.5) * 3.6;
+          ecs.citizenTargetY[c] = hallPos.y + (nextCitizenRand(ecs, c) - 0.5) * 3.6;
+          ecs.citizenIntention[c] = IntentionId.Celebrar;
+        }
       } else if (!hasThreat && whimRoll < 0.08 && shrinePos.id >= 0) {
         // Spontaneous visit to the Shrine to pray!
         ecs.citizenTargetX[c] = shrinePos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.0;
@@ -701,28 +919,41 @@ export function stepCitizensSimulation(
         ecs.citizenTargetX[c] = tavernPos.x + (nextCitizenRand(ecs, c) - 0.5) * 2.0;
         ecs.citizenTargetY[c] = tavernPos.y + 1.45;
         ecs.citizenIntention[c] = IntentionId.Celebrar;
-      } else if (!hasThreat && !isNight && whimRoll >= 0.16 && whimRoll < 0.22 && wellPos.id >= 0) {
-        ecs.citizenTargetX[c] = wellPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.6;
-        ecs.citizenTargetY[c] = wellPos.y + 1.05;
-        ecs.citizenIntention[c] = IntentionId.Charlar;
+      } else if (!hasThreat && !isNight && whimRoll >= 0.16 && whimRoll < 0.24) {
+        const freeBench = findUnoccupiedBench(ecs, cx, cy);
+        if (freeBench) {
+          ecs.citizenTargetX[c] = freeBench.x;
+          ecs.citizenTargetY[c] = freeBench.y + 0.2;
+          ecs.citizenIntention[c] = IntentionId.Descansar;
+        } else if (wellPos.id >= 0) {
+          ecs.citizenTargetX[c] = wellPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.6;
+          ecs.citizenTargetY[c] = wellPos.y + 1.05;
+          ecs.citizenIntention[c] = IntentionId.Charlar;
+        }
       } else {
         switch (nextIntent) {
           case IntentionId.Trabajar: {
             const role = (ecs.citizenRole[c] ?? RoleId.Recolector) as RoleId;
             if (role === RoleId.Comerciante) {
-              ecs.citizenTargetX[c] = marketPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.4;
-              ecs.citizenTargetY[c] = marketPos.y + 1.1;
+              const hub = tradeHallPos.id >= 0 ? tradeHallPos : marketPos;
+              ecs.citizenTargetX[c] = hub.x + (nextCitizenRand(ecs, c) - 0.5) * 1.6;
+              ecs.citizenTargetY[c] = hub.y + 1.25;
             } else if (role === RoleId.Alcalde) {
-              const pickBld = Math.floor(nextCitizenRand(ecs, c) * Math.max(1, ecs.buildingCount));
-              if ((ecs.bldActive[pickBld] ?? 0) === 1 && (ecs.bldKind[pickBld] ?? 0) <= BuildingKind.House) {
-                ecs.citizenTargetX[c] = (ecs.bldX[pickBld] ?? hallPos.x) + 1.1;
-                ecs.citizenTargetY[c] = (ecs.bldY[pickBld] ?? hallPos.y) + 1.1;
+              const hub = hqPos.id >= 0 ? hqPos : hallPos;
+              ecs.citizenTargetX[c] = hub.x + (nextCitizenRand(ecs, c) - 0.5) * 4;
+              ecs.citizenTargetY[c] = hub.y + (nextCitizenRand(ecs, c) - 0.5) * 4;
+            } else if (dryFarm && nextCitizenRand(ecs, c) < 0.42) {
+              // Full real farming lifecycle: fill Water Bucket at Well/River -> carry to Wheat Farm -> pour drop-by-drop!
+              if ((ecs.citizenWaterLevel[c] ?? 0) < 0.2 && wellPos.id >= 0 && Math.hypot(cx - wellPos.x, cy - wellPos.y) > 2.2) {
+                ecs.citizenTargetX[c] = wellPos.x + 0.5;
+                ecs.citizenTargetY[c] = wellPos.y + 0.95;
+                ecs.citizenWaterLevel[c] = 0.05; // Carrying empty bucket to fill at the Well!
               } else {
-                ecs.citizenTargetX[c] = hallPos.x + (nextCitizenRand(ecs, c) - 0.5) * 6;
-                ecs.citizenTargetY[c] = hallPos.y + (nextCitizenRand(ecs, c) - 0.5) * 6;
+                ecs.citizenWaterLevel[c] = 1.0; // Filled bucket brimming with animated water!
+                ecs.citizenTargetX[c] = dryFarm.x + (nextCitizenRand(ecs, c) - 0.5) * 1.4;
+                ecs.citizenTargetY[c] = dryFarm.y + (nextCitizenRand(ecs, c) - 0.5) * 1.4;
               }
-            } else if (farmPos.id >= 0 && nextCitizenRand(ecs, c) < 0.35) {
-              // Walk right into player's Wheat Farm to tend & harvest crops!
+            } else if (farmPos.id >= 0 && nextCitizenRand(ecs, c) < 0.30) {
               ecs.citizenTargetX[c] = farmPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.8;
               ecs.citizenTargetY[c] = farmPos.y + (nextCitizenRand(ecs, c) - 0.5) * 1.8;
             } else if (smithyPos.id >= 0 && role === RoleId.Constructor && nextCitizenRand(ecs, c) < 0.32) {
@@ -1092,7 +1323,6 @@ export function stepCitizensSimulation(
           const hx = ecs.bldX[homeId] ?? hallPos.x;
           const hy = ecs.bldY[homeId] ?? hallPos.y;
           if (Math.hypot(cx - hx, cy - hy) < 1.95 && (isNight || (ecs.needFatigue[c] ?? 100) < 68)) {
-            // Physically step INSIDE the house to sleep peacefully!
             ecs.citizenInsideHome[c] = 1;
             ecs.citizenX[c] = hx;
             ecs.citizenY[c] = hy;
@@ -1104,22 +1334,51 @@ export function stepCitizensSimulation(
             continue;
           }
         }
+        const bench = findUnoccupiedBench(ecs, cx, cy);
+        if (bench && Math.hypot(cx - bench.x, cy - bench.y) < 1.7) {
+          ecs.citizenBenchId[c] = bench.id;
+          ecs.citizenActivity[c] = isHoliday ? CitizenActivity.DrinkWine : CitizenActivity.SitBench;
+          ecs.citizenActivityTicks[c] = 110;
+          continue;
+        }
         ecs.needFatigue[c] = clamp100((ecs.needFatigue[c] ?? 50) + 0.65);
         ecs.needWarmth[c] = clamp100((ecs.needWarmth[c] ?? 50) + 0.45);
       } else if (intent === IntentionId.Pescar && (tick + c) % 18 === 0) {
-        if (ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Pescado, 2, tick, 'Pesca fluvial')) {
+        // Complex fishing: 38% big tough fish struggle (FishHard) vs 62% relaxed bite (FishEasy)!
+        const isHardCatch = nextCitizenRand(ecs, c) < 0.38;
+        const fishQty = isHardCatch ? 3 : 2;
+        if (ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Pescado, fishQty, tick, isHardCatch ? 'Pesca mayor' : 'Pesca fluvial')) {
           ecs.citizenCarryType[c] = ResourceId.Pescado;
-          ecs.citizenCarryQty[c] = (ecs.citizenCarryQty[c] ?? 0) + 2;
+          ecs.citizenCarryQty[c] = (ecs.citizenCarryQty[c] ?? 0) + fishQty;
           ecs.citizenActionSwing[c] = 1.0;
-          ecs.startTheater(TheaterKind.Fishing, cx, cy, c, -1, tick, 65);
-          ecs.spawnWaterRipple(cx + (ecs.citizenFacing[c] ?? 1) * 1.1, cy, tick, 1.0);
-          ecs.memories.addCitizenMemory(c, tick, MemoryKind.FishCatch, -1, 4, 2);
-          ecs.citizenIntentUntil[c] = tick + 66; // Carry catch home right after fishing!
+          ecs.citizenActivity[c] = isHardCatch ? CitizenActivity.FishHard : CitizenActivity.FishEasy;
+          ecs.citizenActivityTicks[c] = isHardCatch ? 72 : 52;
+          ecs.spawnWaterRipple(cx + (ecs.citizenFacing[c] ?? 1) * 1.1, cy, tick, isHardCatch ? 1.25 : 0.78);
+          ecs.memories.addCitizenMemory(c, tick, MemoryKind.FishCatch, -1, isHardCatch ? 6 : 4, fishQty);
         }
-      } else if (intent === IntentionId.Trabajar && (tick + c) % 15 === 0) {
+      } else if (intent === IntentionId.Trabajar && (tick + c) % 12 === 0) {
         const role = (ecs.citizenRole[c] ?? RoleId.Recolector) as RoleId;
-        if (farmPos.id >= 0 && Math.hypot(cx - farmPos.x, cy - farmPos.y) < 2.4) {
-          // Tend & harvest golden wheat right from the Wheat Farm!
+        if (powerPlantPos.id >= 0 && Math.hypot(cx - powerPlantPos.x, cy - powerPlantPos.y) < 2.6) {
+          // Villager refuels & maintains the Power Plant!
+          if (ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', ResourceId.Gasolina, 1, tick, 'Mantenimiento planta eléctrica')) {
+            ecs.bldStockQty[powerPlantPos.id] = Math.min(100, (ecs.bldStockQty[powerPlantPos.id] ?? 0) + 35);
+            ecs.citizenActivity[c] = CitizenActivity.RefuelPlant;
+            ecs.citizenActivityTicks[c] = 48;
+          }
+        } else if (wellPos.id >= 0 && (ecs.citizenWaterLevel[c] ?? 0) > 0 && (ecs.citizenWaterLevel[c] ?? 0) < 0.4 && Math.hypot(cx - wellPos.x, cy - wellPos.y) < 2.2) {
+          // Fill Water Bucket to 100% at the stone Well, then walk straight to the dry Wheat Farm!
+          ecs.citizenWaterLevel[c] = 1.0;
+          if (dryFarm) {
+            ecs.citizenTargetX[c] = dryFarm.x + (nextCitizenRand(ecs, c) - 0.5) * 1.3;
+            ecs.citizenTargetY[c] = dryFarm.y + (nextCitizenRand(ecs, c) - 0.5) * 1.3;
+            ecs.citizenIntentUntil[c] = tick + 120;
+          }
+        } else if (dryFarm && Math.hypot(cx - dryFarm.x, cy - dryFarm.y) < 2.4) {
+          // Pour full animated Water Bucket drop-by-drop onto crops!
+          ecs.citizenWaterLevel[c] = 1.0;
+          ecs.citizenActivity[c] = CitizenActivity.WaterCrops;
+          ecs.citizenActivityTicks[c] = 62;
+        } else if (farmPos.id >= 0 && Math.hypot(cx - farmPos.x, cy - farmPos.y) < 2.4) {
           if (ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Comida, 2, tick, 'Siega de trigo')) {
             ecs.citizenCarryType[c] = ResourceId.Comida;
             ecs.citizenCarryQty[c] = 2;
@@ -1140,9 +1399,9 @@ export function stepCitizensSimulation(
             ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 42);
             ecs.citizenIntentUntil[c] = tick + 44;
           } else if (harvested === PropKind.RockOutcrop) {
-            ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Piedra, 2, tick, 'Extracción de piedra');
+            ledger.transfer('WORLD_SOURCE', 'CITIZEN_WALLET', ResourceId.Piedra, 3, tick, 'Tala de rocas');
             ecs.citizenCarryType[c] = ResourceId.Piedra;
-            ecs.citizenCarryQty[c] = 2;
+            ecs.citizenCarryQty[c] = 3;
             ecs.citizenActionSwing[c] = 1.0;
             ecs.startTheater(TheaterKind.Crafting, cx, cy, c, -1, tick, 42);
             ecs.citizenIntentUntil[c] = tick + 44;
@@ -1157,13 +1416,27 @@ export function stepCitizensSimulation(
       } else if (
         intent === IntentionId.Construir &&
         incompleteSite &&
-        Math.hypot(cx - incompleteSite.x, cy - incompleteSite.y) < 2.5
+        Math.hypot(cx - incompleteSite.x, cy - incompleteSite.y) < 2.6
       ) {
-        if ((tick + c) % 10 === 0) {
-          const workBonus = (ecs.citizenRole[c] ?? 0) === RoleId.Constructor ? 16 : 10;
+        if ((tick + c) % 8 === 0) {
+          // Visible block-by-block house construction!
+          const workBonus = (ecs.citizenRole[c] ?? 0) === RoleId.Constructor ? 24 : 16;
           ecs.citizenActionSwing[c] = 1.0;
           advanceBuildingConstruction(ecs, incompleteSite.id, workBonus, tick, day, audioEvents);
-          ecs.startTheater(TheaterKind.Crafting, incompleteSite.x, incompleteSite.y, c, -1, tick, 36);
+          ecs.startTheater(TheaterKind.Crafting, incompleteSite.x, incompleteSite.y, c, -1, tick, 32);
+        }
+      } else if (intent === IntentionId.Celebrar && (tavernPos.id >= 0 || isHoliday)) {
+        const bench = findUnoccupiedBench(ecs, cx, cy);
+        if (bench && Math.hypot(cx - bench.x, cy - bench.y) < 2.0) {
+          ecs.citizenBenchId[c] = bench.id;
+          ecs.citizenActivity[c] = CitizenActivity.DrinkWine;
+          ecs.citizenActivityTicks[c] = 95;
+          continue;
+        }
+        if (tavernPos.id >= 0 && Math.hypot(cx - tavernPos.x, cy - tavernPos.y) < 3.0) {
+          ecs.citizenActivity[c] = CitizenActivity.DrinkWine;
+          ecs.citizenActivityTicks[c] = 85;
+          continue;
         }
       } else if (intent === IntentionId.Cazar || intent === IntentionId.Pelear) {
         // Bow hunters fire real arrows at range!

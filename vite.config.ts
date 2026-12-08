@@ -3,13 +3,17 @@ import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const serverApiKey = (env['LLM_API_KEY'] ?? env['VITE_LLM_API_KEY'] ?? '').trim();
+  const rawBase = (env['LLM_API_BASE'] ?? env['VITE_LLM_API_BASE'] ?? 'https://api.tokenrouter.com/v1').trim();
+  const parsedBase = new URL(rawBase.replace(/\/+$/, ''));
+  const targetOrigin = parsedBase.origin;
+  const targetBasePath = parsedBase.pathname.replace(/\/+$/, '') || '/v1';
 
   const llmProxy: Record<string, ProxyOptions> = {
     '/api/llm': {
-      target: 'https://api.tokenrouter.com',
+      target: targetOrigin,
       changeOrigin: true,
       secure: true,
-      rewrite: (p: string) => p.replace(/^\/api\/llm/, ''),
+      rewrite: (p: string) => p.replace(/^\/api\/llm\/v1/, targetBasePath).replace(/^\/api\/llm/, targetBasePath),
       configure: (proxy) => {
         proxy.on('proxyReq', (proxyReq) => {
           const auth = String(proxyReq.getHeader('authorization') ?? '');

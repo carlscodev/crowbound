@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
   BuildingKind,
+  CitizenActivity,
   FxBurstKind,
   HeldItemKind,
+  MarineSpecies,
   PetSpecies,
   RoleId,
   SexAge,
@@ -259,6 +261,79 @@ function buildTorchGeo(): THREE.BufferGeometry {
   ]);
 }
 
+function buildWaterBucketGeo(): THREE.BufferGeometry {
+  // Hollow open-topped oak stave bucket with iron hoops so animated sloshing water inside is clearly visible!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.22, 0.04, 0.22), color: 0x6e4a28, position: [0, -0.10, 0] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.22, 0.04), color: 0x865b33, position: [0, 0.01, 0.10] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.22, 0.04), color: 0x865b33, position: [0, 0.01, -0.10] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.22, 0.20), color: 0x7b532e, position: [-0.10, 0.01, 0] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.22, 0.20), color: 0x7b532e, position: [0.10, 0.01, 0] },
+    // Iron rim hoops & bail handle
+    { geometry: new THREE.BoxGeometry(0.26, 0.035, 0.26), color: 0x3a424c, position: [0, 0.07, 0] },
+    { geometry: new THREE.BoxGeometry(0.26, 0.035, 0.26), color: 0x3a424c, position: [0, -0.05, 0] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.03, 0.03), color: 0x4b5460, position: [0, 0.18, 0] },
+  ]);
+}
+
+function buildFuelCanGeo(): THREE.BufferGeometry {
+  // Red steel gasoline jerrycan with top handle & brass pouring spout
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.18, 0.24, 0.12), color: 0xc43b34, position: [0, 0, 0] },
+    { geometry: new THREE.BoxGeometry(0.14, 0.05, 0.04), color: 0x9c2a24, position: [0, 0.14, 0] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.08, 0.05), color: 0xe6be4a, position: [0.07, 0.14, 0], rotation: [0, 0, -0.45] },
+  ]);
+}
+
+function buildWineGobletGeo(): THREE.BufferGeometry {
+  // Golden festival wine chalice filled with ruby wine
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.09, 0.03, 0.09), color: 0xdca836, position: [0, -0.08, 0] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.08, 0.04), color: 0xe8ba46, position: [0, -0.03, 0] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.09, 0.11), color: 0xf4cb54, position: [0, 0.05, 0] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.03, 0.08), color: 0x8e1d32, position: [0, 0.09, 0] },
+  ]);
+}
+
+function buildTroutGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.10, 0.10, 0.34), color: 0x5c9eb5, position: [0, 0, 0] },
+    { geometry: new THREE.BoxGeometry(0.09, 0.05, 0.28), color: 0xd6e8ee, position: [0, -0.04, 0] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.07, 0.10), color: 0xe08242, position: [0, 0.07, -0.02] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.12, 0.10), color: 0x498499, position: [0, 0, -0.22] },
+  ]);
+}
+
+function buildCarpGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.13, 0.12, 0.36), color: 0xe87b32, position: [0, 0, 0] },
+    { geometry: new THREE.BoxGeometry(0.14, 0.09, 0.12), color: 0xf6ebd4, position: [0, 0.01, 0.05] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.14, 0.12), color: 0xf09446, position: [0, 0, -0.23] },
+  ]);
+}
+
+function buildRiverTurtleGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.28, 0.10, 0.32), color: 0x3b6e3f, position: [0, 0.04, 0] },
+    { geometry: new THREE.BoxGeometry(0.20, 0.06, 0.22), color: 0x4f8a4c, position: [0, 0.11, 0] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.09, 0.14), color: 0x679e54, position: [0, 0.04, 0.21] },
+    { geometry: new THREE.BoxGeometry(0.12, 0.04, 0.08), color: 0x5c914b, position: [-0.17, 0.01, 0.10] },
+    { geometry: new THREE.BoxGeometry(0.12, 0.04, 0.08), color: 0x5c914b, position: [0.17, 0.01, 0.10] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.04, 0.08), color: 0x5c914b, position: [-0.16, 0.01, -0.11] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.04, 0.08), color: 0x5c914b, position: [0.16, 0.01, -0.11] },
+  ]);
+}
+
+function buildRiverCrabGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.22, 0.08, 0.16), color: 0xd44938, position: [0, 0.05, 0] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.08, 0.10), color: 0xe65c47, position: [-0.14, 0.08, 0.12] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.08, 0.10), color: 0xe65c47, position: [0.14, 0.08, 0.12] },
+    { geometry: new THREE.BoxGeometry(0.32, 0.03, 0.04), color: 0xb5392a, position: [0, 0.03, -0.02] },
+    { geometry: new THREE.BoxGeometry(0.30, 0.03, 0.04), color: 0xb5392a, position: [0, 0.03, 0.05] },
+  ]);
+}
+
 function buildVoxelCrowGeo(): THREE.BufferGeometry {
   // Iconic soaring Valdecuervo Voxel Crow!
   return mergeColoredGeometries([
@@ -304,13 +379,22 @@ export class LivingEntities3D {
   private readonly toolWeaponMesh: THREE.InstancedMesh;
   private readonly bowItemMesh: THREE.InstancedMesh;
   private readonly torchItemMesh: THREE.InstancedMesh;
+  private readonly waterBucketMesh: THREE.InstancedMesh;
+  private readonly bucketWaterMesh: THREE.InstancedMesh;
+  private readonly fuelCanMesh: THREE.InstancedMesh;
+  private readonly wineGobletMesh: THREE.InstancedMesh;
 
-  // Voxel Animals, Wagon & Soaring Valdecuervo Crows
+  // Voxel Animals, Marine Creatures, Water Droplets, Wagon & Soaring Valdecuervo Crows
   private readonly dogMesh: THREE.InstancedMesh;
   private readonly catMesh: THREE.InstancedMesh;
   private readonly deerMesh: THREE.InstancedMesh;
   private readonly boarMesh: THREE.InstancedMesh;
   private readonly wolfMesh: THREE.InstancedMesh;
+  private readonly troutMesh: THREE.InstancedMesh;
+  private readonly carpMesh: THREE.InstancedMesh;
+  private readonly turtleMesh: THREE.InstancedMesh;
+  private readonly crabMesh: THREE.InstancedMesh;
+  private readonly waterDropMesh: THREE.InstancedMesh;
   private readonly horseMesh: THREE.InstancedMesh;
   private readonly wagonMesh: THREE.InstancedMesh;
   private readonly wheelMesh: THREE.InstancedMesh;
@@ -431,12 +515,23 @@ export class LivingEntities3D {
     this.toolWeaponMesh = addInst(new THREE.BoxGeometry(0.06, 0.62, 0.06), plainWhiteMat, MAX_HUMANS, false, true);
     this.bowItemMesh = addInst(buildBowGeo(), this.stdMat, 32, false, true);
     this.torchItemMesh = addInst(buildTorchGeo(), this.stdMat, 48, false, true);
+    this.waterBucketMesh = addInst(buildWaterBucketGeo(), this.stdMat, 32, false, true);
+    const bucketWaterMat = new THREE.MeshBasicMaterial({ color: 0x46c8ff, transparent: true, opacity: 0.9 });
+    this.bucketWaterMesh = addInst(new THREE.BoxGeometry(0.17, 0.14, 0.17), bucketWaterMat, 32, false, false);
+    this.fuelCanMesh = addInst(buildFuelCanGeo(), this.stdMat, 16, false, true);
+    this.wineGobletMesh = addInst(buildWineGobletGeo(), this.stdMat, 32, false, true);
 
     this.dogMesh = addInst(buildDogGeo(), this.stdMat, 16, false, true);
     this.catMesh = addInst(buildCatGeo(), this.stdMat, 16, false, true);
     this.deerMesh = addInst(buildDeerGeo(), this.stdMat, 32, false, true);
     this.boarMesh = addInst(buildBoarGeo(), this.stdMat, 24, false, true);
     this.wolfMesh = addInst(buildWolfGeo(), this.stdMat, 24, false, true);
+    this.troutMesh = addInst(buildTroutGeo(), this.stdMat, 16, false, false);
+    this.carpMesh = addInst(buildCarpGeo(), this.stdMat, 16, false, false);
+    this.turtleMesh = addInst(buildRiverTurtleGeo(), this.stdMat, 12, false, false);
+    this.crabMesh = addInst(buildRiverCrabGeo(), this.stdMat, 12, false, false);
+    const dropMat = new THREE.MeshBasicMaterial({ color: 0x5cd4ff, transparent: true, opacity: 0.92 });
+    this.waterDropMesh = addInst(new THREE.BoxGeometry(0.07, 0.13, 0.07), dropMat, 48, false, false);
 
     this.horseMesh = addInst(buildHorseGeo(), this.stdMat, 6, true, true);
     this.wagonMesh = addInst(buildWagonBodyGeo(), this.stdMat, 6, true, true);
@@ -520,6 +615,10 @@ export class LivingEntities3D {
     let toolCount = 0;
     let bowCount = 0;
     let torchCount = 0;
+    let bucketCount = 0;
+    let bucketWaterCount = 0;
+    let fuelCanCount = 0;
+    let wineCount = 0;
     let flameCount = 0;
     let glowCount = 0;
     let emberCount = 0;
@@ -527,7 +626,7 @@ export class LivingEntities3D {
     let haloCount = 0;
     let shockCount = 0;
 
-    this.glowHaloMat.opacity = 0.36 + nightFactor * 0.44;
+    this.glowHaloMat.opacity = 0.42 + nightFactor * 0.48;
 
     const pushGlowHalo = (gx: number, gy: number, gz: number, radius: number, groundPool = false): void => {
       if (glowCount >= 96) return;
@@ -594,6 +693,9 @@ export class LivingEntities3D {
       heldItem: HeldItemKind;
       hasTorch: boolean;
       isChosen: boolean;
+      activity?: CitizenActivity;
+      activityPhase?: number;
+      waterLevel?: number;
     }): void => {
       if (humanCount >= 96 || upperLimbCount + 4 > 384 || lowerLimbCount + 4 > 384) return;
       const pose = this.resolvePose(opts.key, opts.x, opts.z, opts.facing, dtSec);
@@ -602,14 +704,25 @@ export class LivingEntities3D {
       const yaw = pose.yaw;
       const s = opts.scale;
       const gy = walkHeightSampler(px, pz);
+      const act = opts.activity ?? CitizenActivity.None;
+      const waterLvl = opts.waterLevel ?? 0;
+
+      const isSeated = act === CitizenActivity.SitBench || act === CitizenActivity.DrinkWine;
+      const isEatFast = act === CitizenActivity.EatFast;
+      const isEatSlow = act === CitizenActivity.EatSlow;
+      const isFishEasy = act === CitizenActivity.FishEasy;
+      const isFishHard = act === CitizenActivity.FishHard;
+      const isWatering = act === CitizenActivity.WaterCrops;
+      const isRefuel = act === CitizenActivity.RefuelPlant;
+      const isConverse = act === CitizenActivity.Converse;
 
       const sinY = Math.sin(yaw);
       const cosY = Math.cos(yaw);
       const rightX = cosY;
       const rightZ = -sinY;
 
-      // Hybrid movement blend (0 = idle breathing, 1 = brisk stride)
-      const moveWeight = Math.min(1, pose.speed * 0.55 + (opts.swing > 0.05 ? 0.2 : 0));
+      // Hybrid movement blend (0 = idle/seated, 1 = brisk stride)
+      const moveWeight = isSeated ? 0 : Math.min(1, pose.speed * 0.55 + (opts.swing > 0.05 ? 0.2 : 0));
       const hipHeight = 0.36 * s;
       const thighLen = 0.19 * s;
       const shinLen = 0.19 * s;
@@ -626,15 +739,29 @@ export class LivingEntities3D {
       const lGroundDelta = Math.max(-0.18 * s, Math.min(0.18 * s, walkHeightSampler(lFootWorldX, lFootWorldZ) - gy));
       const rGroundDelta = Math.max(-0.18 * s, Math.min(0.18 * s, walkHeightSampler(rFootWorldX, rFootWorldZ) - gy));
 
-      // Pelvis drops smoothly on slopes so neither leg hyperextends or floats!
+      // Pelvis drops smoothly on slopes or onto wooden bench when seated!
       const lowestFootDelta = Math.min(lGroundDelta, rGroundDelta);
       const breath = Math.sin(elapsedSec * 2.8 + opts.x) * 0.012 * s;
       const strideBob = Math.abs(Math.sin(opts.animPhase)) * 0.032 * s * moveWeight;
-      const pelvisY = gy + hipHeight + Math.min(0, lowestFootDelta * 0.65) + strideBob + breath;
+      const fishTug = isFishHard ? Math.sin(elapsedSec * 16 + opts.x * 3) : 0;
+      const pelvisY = isSeated
+        ? gy + 0.25 * s + breath * 0.5
+        : gy + hipHeight + Math.min(0, lowestFootDelta * 0.65) + strideBob + breath - (isFishHard ? 0.05 * s : 0);
 
-      // Torso forward lean & dynamic counter-twist
-      const torsoPitch = moveWeight * 0.11 + (opts.swing > 0.05 ? Math.sin(opts.swing * Math.PI) * 0.24 : 0);
-      const torsoRoll = Math.sin(opts.animPhase) * 0.045 * moveWeight;
+      // Expressive torso pitch/roll per live activity!
+      let torsoPitch = moveWeight * 0.11 + (opts.swing > 0.05 ? Math.sin(opts.swing * Math.PI) * 0.24 : 0);
+      let torsoRoll = Math.sin(opts.animPhase) * 0.045 * moveWeight;
+      if (isFishHard) {
+        torsoPitch = -0.26 + fishTug * 0.12;
+        torsoRoll = fishTug * 0.10;
+      } else if (isWatering || isRefuel) {
+        torsoPitch = 0.24;
+      } else if (isSeated) {
+        torsoPitch = act === CitizenActivity.DrinkWine ? -0.08 + Math.sin(elapsedSec * 3.5 + opts.x) * 0.06 : -0.04;
+        torsoRoll = act === CitizenActivity.DrinkWine ? Math.sin(elapsedSec * 2.8 + opts.z) * 0.06 : 0;
+      } else if (isEatFast) {
+        torsoPitch = 0.12 + Math.sin(elapsedSec * 15) * 0.05;
+      }
       const torsoYaw = yaw + Math.cos(opts.animPhase) * 0.07 * moveWeight;
 
       const idx = humanCount++;
@@ -647,9 +774,20 @@ export class LivingEntities3D {
       this.torsoMesh.setMatrixAt(idx, DUMMY.matrix);
       this.torsoMesh.setColorAt(idx, COL.setHex(opts.bodyColor));
 
-      // Head Look-At IK (subtle natural head glance + stabilized horizon level!)
-      const headLookYaw = yaw + Math.sin(elapsedSec * 1.1 + idx * 1.7) * 0.18 * (1 - moveWeight * 0.6);
-      const headLookPitch = opts.swing > 0.05 ? 0.16 : Math.sin(elapsedSec * 1.6 + idx) * 0.05;
+      // Head Look-At & Eating/Talking IK!
+      const headLookYaw =
+        yaw +
+        (isConverse
+          ? Math.sin(elapsedSec * 4.2 + idx) * 0.14
+          : Math.sin(elapsedSec * 1.1 + idx * 1.7) * 0.18 * (1 - moveWeight * 0.6));
+      let headLookPitch = opts.swing > 0.05 ? 0.16 : Math.sin(elapsedSec * 1.6 + idx) * 0.05;
+      if (isEatFast) headLookPitch = 0.14 + Math.sin(elapsedSec * 18 + idx) * 0.16;
+      else if (isEatSlow) headLookPitch = 0.08 + Math.sin(elapsedSec * 5.2 + idx) * 0.08;
+      else if (isWatering) headLookPitch = 0.30;
+      else if (isFishHard) headLookPitch = -0.14 + fishTug * 0.10;
+      else if (act === CitizenActivity.DrinkWine) headLookPitch = -0.18 + Math.sin(elapsedSec * 3.6 + idx) * 0.14;
+      else if (isConverse) headLookPitch = Math.sin(elapsedSec * 5.8 + idx) * 0.09;
+
       DUMMY.position.set(px + sinY * torsoPitch * 0.22 * s, pelvisY + 0.50 * s, pz + cosY * torsoPitch * 0.22 * s);
       DUMMY.rotation.set(headLookPitch, headLookYaw, 0, 'YXZ');
       DUMMY.scale.setScalar(s);
@@ -665,12 +803,17 @@ export class LivingEntities3D {
       this.hatMesh.setMatrixAt(idx, DUMMY.matrix);
       this.hatMesh.setColorAt(idx, COL.setHex(opts.isChosen ? 0xf7cf4c : opts.hatColor));
 
-      // 2. ANALYTIC 2-BONE LEG IK (Thigh + Knee + Shin/Boot planted to voxel terrain!)
+      // 2. ANALYTIC 2-BONE LEG IK (True 90-degree Seated Bench IK or Ground-Slope Planting!)
       const bootColor = 0x2a211b;
-      const legSpecs: readonly [number, number, number][] = [
-        [-0.095 * s, leftStep.tz, leftStep.ty + lGroundDelta - (pelvisY - (gy + hipHeight))],
-        [0.095 * s, rightStep.tz, rightStep.ty + rGroundDelta - (pelvisY - (gy + hipHeight))],
-      ];
+      const legSpecs: readonly [number, number, number][] = isSeated
+        ? [
+            [-0.095 * s, 0.24 * s, -0.20 * s],
+            [0.095 * s, 0.24 * s, -0.20 * s],
+          ]
+        : [
+            [-0.095 * s, leftStep.tz, leftStep.ty + lGroundDelta - (pelvisY - (gy + hipHeight))],
+            [0.095 * s, rightStep.tz, rightStep.ty + rGroundDelta - (pelvisY - (gy + hipHeight))],
+          ];
       for (const [sideX, targetZ, targetY] of legSpecs) {
         solveTwoBoneIkSagittal(targetZ, targetY, thighLen, shinLen, 1, IK_TMP);
         const hx = px + rightX * sideX;
@@ -698,6 +841,9 @@ export class LivingEntities3D {
       const upperArmLen = 0.165 * s;
       const foreArmLen = 0.165 * s;
 
+      const isWaterBucket = opts.heldItem === HeldItemKind.WaterBucket;
+      const isFuelCan = opts.heldItem === HeldItemKind.FuelCan;
+      const isWineGoblet = opts.heldItem === HeldItemKind.WineGoblet || act === CitizenActivity.DrinkWine;
       const isCarryingCargo =
         opts.heldItem === HeldItemKind.Wood ||
         opts.heldItem === HeldItemKind.Stone ||
@@ -708,33 +854,75 @@ export class LivingEntities3D {
         opts.heldItem === HeldItemKind.Pelts;
       const isBow = opts.heldItem === HeldItemKind.Bow;
 
-      // Left hand target (Torch Hold IK / Dual-Arm Carry IK / Bow Aim IK / Natural Counter-Swing)
+      // Left hand target
       let leftHandZ = -Math.sin(opts.animPhase) * 0.18 * s * moveWeight;
       let leftHandY = -0.28 * s + Math.abs(Math.sin(opts.animPhase)) * 0.04 * s * moveWeight;
       if (opts.hasTorch || opts.heldItem === HeldItemKind.Torch) {
         leftHandZ = 0.25 * s;
         leftHandY = 0.04 * s + Math.sin(elapsedSec * 4.5 + idx) * 0.02 * s;
-      } else if (isCarryingCargo) {
+      } else if (isWatering) {
+        leftHandZ = 0.28 * s;
+        leftHandY = -0.02 * s;
+      } else if (isWaterBucket || isCarryingCargo) {
         leftHandZ = 0.24 * s;
         leftHandY = -0.10 * s;
+      } else if (isFishHard) {
+        leftHandZ = (0.18 + fishTug * 0.12) * s;
+        leftHandY = (0.04 + Math.abs(fishTug) * 0.10) * s;
       } else if (isBow) {
         leftHandZ = 0.28 * s;
         leftHandY = -0.02 * s;
+      } else if (isConverse) {
+        leftHandZ = 0.18 * s;
+        leftHandY = (-0.08 + Math.sin(elapsedSec * 6.0 + idx) * 0.09) * s;
+      } else if (isSeated) {
+        leftHandZ = 0.16 * s;
+        leftHandY = -0.16 * s;
       }
 
-      // Right hand target (Overhead Action Swing IK / Carry IK / Bow Draw IK / Tool Carry / Swing)
+      // Right hand target (Expressive Eating Fast/Slow, Easy/Hard Fishing, Pouring Water Bucket, Wine Toast!)
       let rightHandZ = Math.sin(opts.animPhase) * 0.18 * s * moveWeight;
       let rightHandY = -0.28 * s + Math.abs(Math.sin(opts.animPhase)) * 0.04 * s * moveWeight;
-      if (opts.swing > 0.05) {
+      if (isEatFast) {
+        const chew = 0.5 + 0.5 * Math.sin(elapsedSec * 16 + idx);
+        rightHandZ = (0.15 + chew * 0.08) * s;
+        rightHandY = (-0.06 + chew * 0.22) * s;
+      } else if (isEatSlow) {
+        const bite = 0.5 + 0.5 * Math.sin(elapsedSec * 4.6 + idx);
+        rightHandZ = (0.16 + bite * 0.06) * s;
+        rightHandY = (-0.10 + bite * 0.20) * s;
+      } else if (isFishHard) {
+        rightHandZ = (0.16 + fishTug * 0.16) * s;
+        rightHandY = (0.08 + Math.abs(fishTug) * 0.18) * s;
+      } else if (isFishEasy) {
+        rightHandZ = 0.24 * s;
+        rightHandY = (-0.04 + Math.sin(elapsedSec * 3.4 + idx) * 0.05) * s;
+      } else if (isWatering) {
+        rightHandZ = 0.28 * s;
+        rightHandY = 0.02 * s;
+      } else if (isWineGoblet) {
+        const toast = 0.5 + 0.5 * Math.sin(elapsedSec * 3.6 + idx);
+        rightHandZ = (0.18 + toast * 0.06) * s;
+        rightHandY = (-0.06 + toast * 0.22) * s;
+      } else if (isFuelCan) {
+        rightHandZ = isRefuel ? 0.26 * s : 0.16 * s;
+        rightHandY = isRefuel ? 0.02 * s : -0.18 * s;
+      } else if (opts.swing > 0.05) {
         const sw = Math.sin(opts.swing * Math.PI);
         rightHandZ = (0.12 + sw * 0.22) * s;
         rightHandY = (-0.06 + sw * 0.32) * s;
-      } else if (isCarryingCargo) {
+      } else if (isWaterBucket || isCarryingCargo) {
         rightHandZ = 0.24 * s;
         rightHandY = -0.10 * s;
       } else if (isBow) {
         rightHandZ = 0.08 * s;
         rightHandY = -0.01 * s;
+      } else if (isConverse) {
+        rightHandZ = 0.20 * s;
+        rightHandY = (-0.06 + Math.cos(elapsedSec * 5.6 + idx) * 0.10) * s;
+      } else if (isSeated) {
+        rightHandZ = 0.16 * s;
+        rightHandY = -0.16 * s;
       } else if (opts.heldItem !== HeldItemKind.None) {
         rightHandZ = 0.17 * s + Math.sin(opts.animPhase) * 0.08 * s * moveWeight;
         rightHandY = -0.17 * s;
@@ -786,13 +974,50 @@ export class LivingEntities3D {
       }
 
       // 4. Attach Visible 3D Voxel Items directly onto the IK-Solved Hands!
-      if (isBow && bowCount < 32) {
+      if (isWaterBucket && bucketCount < 32) {
+        const bx = (resolvedLeftHandX + resolvedRightHandX) * 0.5;
+        const by = (resolvedLeftHandY + resolvedRightHandY) * 0.5 + 0.02 * s;
+        const bz = (resolvedLeftHandZ + resolvedRightHandZ) * 0.5;
+        const pourTilt = isWatering ? 0.98 : Math.sin(opts.animPhase * 2) * 0.10 * moveWeight;
+        DUMMY.position.set(bx, by, bz);
+        DUMMY.rotation.set(pourTilt, yaw, 0, 'YXZ');
+        DUMMY.scale.setScalar(s);
+        DUMMY.updateMatrix();
+        this.waterBucketMesh.setMatrixAt(bucketCount++, DUMMY.matrix);
+
+        // Animated visible sloshing aqua water inside the bucket scaling down to the last drop (waterLevel 1 -> 0)!
+        if (waterLvl > 0.04 && bucketWaterCount < 32) {
+          const slosh = Math.sin(elapsedSec * 9.5 + idx) * 0.08 * (0.4 + moveWeight);
+          const waterH = Math.max(0.12, waterLvl);
+          DUMMY.position.set(
+            bx + sinY * (isWatering ? 0.06 * s : 0),
+            by + (-0.07 + waterH * 0.075) * s,
+            bz + cosY * (isWatering ? 0.06 * s : 0),
+          );
+          DUMMY.rotation.set(pourTilt + slosh, yaw, slosh * 0.7, 'YXZ');
+          DUMMY.scale.set(s, s * waterH, s);
+          DUMMY.updateMatrix();
+          this.bucketWaterMesh.setMatrixAt(bucketWaterCount++, DUMMY.matrix);
+        }
+      } else if (isFuelCan && fuelCanCount < 16) {
+        DUMMY.position.set(resolvedRightHandX, resolvedRightHandY + 0.02 * s, resolvedRightHandZ);
+        DUMMY.rotation.set(isRefuel ? 0.78 : 0.12, yaw, 0, 'YXZ');
+        DUMMY.scale.setScalar(s);
+        DUMMY.updateMatrix();
+        this.fuelCanMesh.setMatrixAt(fuelCanCount++, DUMMY.matrix);
+      } else if (isWineGoblet && wineCount < 32) {
+        DUMMY.position.set(resolvedRightHandX, resolvedRightHandY + 0.06 * s, resolvedRightHandZ);
+        DUMMY.rotation.set(0.15, yaw, 0, 'YXZ');
+        DUMMY.scale.setScalar(s);
+        DUMMY.updateMatrix();
+        this.wineGobletMesh.setMatrixAt(wineCount++, DUMMY.matrix);
+      } else if (isBow && bowCount < 32) {
         DUMMY.position.set(resolvedLeftHandX, resolvedLeftHandY + 0.04 * s, resolvedLeftHandZ);
         DUMMY.rotation.set(0, yaw, 0);
         DUMMY.scale.setScalar(s);
         DUMMY.updateMatrix();
         this.bowItemMesh.setMatrixAt(bowCount++, DUMMY.matrix);
-      } else if (isCarryingCargo && carryCount < 96) {
+      } else if ((isCarryingCargo || isEatFast || isEatSlow) && carryCount < 96) {
         const ci = carryCount++;
         const itemColor =
           opts.heldItem === HeldItemKind.Wood
@@ -805,18 +1030,19 @@ export class LivingEntities3D {
                   ? 0xb5443a
                   : opts.heldItem === HeldItemKind.Fish
                     ? 0x7cb5c7
-                    : opts.heldItem === HeldItemKind.Food
+                    : opts.heldItem === HeldItemKind.Food || isEatFast || isEatSlow
                       ? 0xd6a754
                       : 0xa68963;
-        const sx = opts.heldItem === HeldItemKind.Wood ? 1.55 : opts.heldItem === HeldItemKind.Fish ? 1.35 : 1.0;
-        const sy = opts.heldItem === HeldItemKind.Fish ? 0.55 : 0.95;
+        const isEating = isEatFast || isEatSlow;
+        const sx = isEating ? 0.65 : opts.heldItem === HeldItemKind.Wood ? 1.55 : opts.heldItem === HeldItemKind.Fish ? 1.35 : 1.0;
+        const sy = isEating ? 0.65 : opts.heldItem === HeldItemKind.Fish ? 0.55 : 0.95;
         DUMMY.position.set(
-          (resolvedLeftHandX + resolvedRightHandX) * 0.5,
-          (resolvedLeftHandY + resolvedRightHandY) * 0.5 + 0.04 * s,
-          (resolvedLeftHandZ + resolvedRightHandZ) * 0.5,
+          isEating ? resolvedRightHandX : (resolvedLeftHandX + resolvedRightHandX) * 0.5,
+          isEating ? resolvedRightHandY + 0.03 * s : (resolvedLeftHandY + resolvedRightHandY) * 0.5 + 0.04 * s,
+          isEating ? resolvedRightHandZ : (resolvedLeftHandZ + resolvedRightHandZ) * 0.5,
         );
         DUMMY.rotation.set(0, yaw, 0);
-        DUMMY.scale.set(sx * s, sy * s, 0.9 * s);
+        DUMMY.scale.set(sx * s, sy * s, (isEating ? 0.65 : 0.9) * s);
         DUMMY.updateMatrix();
         this.carryItemMesh.setMatrixAt(ci, DUMMY.matrix);
         this.carryItemMesh.setColorAt(ci, COL.setHex(itemColor));
@@ -843,8 +1069,13 @@ export class LivingEntities3D {
               : opts.heldItem === HeldItemKind.FishingRod
                 ? 0x8c663e
                 : 0x7b858f;
+        const rodWhip = isFishHard
+          ? fishTug * 0.52
+          : isFishEasy
+            ? Math.sin(elapsedSec * 3.4 + idx) * 0.12
+            : 0;
         DUMMY.position.set(resolvedRightHandX, resolvedRightHandY + (isLong ? 0.24 : 0.12) * s, resolvedRightHandZ);
-        DUMMY.rotation.set(0.55 + rightLowerPitch * 0.85, yaw, 0, 'YXZ');
+        DUMMY.rotation.set(0.55 + rightLowerPitch * 0.85 + rodWhip, yaw, isFishHard ? fishTug * 0.24 : 0, 'YXZ');
         DUMMY.scale.set(s, s * (isLong ? 1.75 : 1.05), s);
         DUMMY.updateMatrix();
         this.toolWeaponMesh.setMatrixAt(ti, DUMMY.matrix);
@@ -864,14 +1095,14 @@ export class LivingEntities3D {
         this.torchItemMesh.setMatrixAt(torchCount++, DUMMY.matrix);
         pushFire(resolvedLeftHandX, resolvedLeftHandY + 0.44 * s, resolvedLeftHandZ, 0.58, px * 2.1 + pz);
 
-        if (dynamicLightsOut.length < 3) {
+        if (dynamicLightsOut.length < 6) {
           dynamicLightsOut.push({
             x: resolvedLeftHandX,
             y: resolvedLeftHandY + 0.55,
             z: resolvedLeftHandZ,
             color: 0xff9d42,
-            intensity: 1.9,
-            distance: 6.5,
+            intensity: 2.1,
+            distance: 8.5,
           });
         }
       }
@@ -887,8 +1118,8 @@ export class LivingEntities3D {
         this.haloMesh.setMatrixAt(hi, DUMMY.matrix);
         this.haloMesh.setColorAt(hi, COL.setHex(0xffd25a));
 
-        if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: px, y: gy + 1.1, z: pz, color: 0xffd268, intensity: 1.8, distance: 7.0 });
+        if (dynamicLightsOut.length < 6) {
+          dynamicLightsOut.push({ x: px, y: gy + 1.1, z: pz, color: 0xffd268, intensity: 1.9, distance: 8.0 });
         }
       }
     };
@@ -912,6 +1143,9 @@ export class LivingEntities3D {
         heldItem: c.heldItem,
         hasTorch: c.hasTorch,
         isChosen: c.isChosen,
+        activity: c.activity,
+        activityPhase: c.activityPhase,
+        waterLevel: c.waterLevel,
       });
     }
 
@@ -1058,16 +1292,18 @@ export class LivingEntities3D {
         this.wheelMesh.setMatrixAt(wheelCount++, DUMMY.matrix);
       }
 
-      const piles = Math.min(4, Math.ceil(cart.cargoQty / 3));
+      const piles = Math.min(4, Math.max(cart.state > 0 ? 2 : 0, Math.ceil(cart.cargoQty / 3)));
       for (let p = 0; p < piles && oreCount < 24; p++) {
         const ox = ((p % 2) - 0.5) * 0.34;
         const oz = (Math.floor(p / 2) - 0.5) * 0.38;
-        DUMMY.position.set(cx + rightX * ox + sinY * oz, gy + 0.54, cz + rightZ * ox + cosY * oz);
+        DUMMY.position.set(cx + rightX * ox + sinY * oz, gy + 0.56, cz + rightZ * ox + cosY * oz);
         DUMMY.rotation.set(0, yaw + p * 0.4, 0);
-        DUMMY.scale.setScalar(1);
+        // Stacked wood timber logs, stone quarry boulders, iron ore & gasoline drums!
+        const cargoCol = p === 0 ? 0x8a5f36 : p === 1 ? 0x8f8c84 : p === 2 ? 0xa9c0d6 : 0xc43b34;
+        DUMMY.scale.set(p === 0 ? 1.45 : 1.0, p === 0 ? 0.72 : 1.0, 1.0);
         DUMMY.updateMatrix();
         this.cargoOreMesh.setMatrixAt(oreCount, DUMMY.matrix);
-        this.cargoOreMesh.setColorAt(oreCount, COL.setHex(p % 2 === 0 ? 0xa9c0d6 : 0xb48a54));
+        this.cargoOreMesh.setColorAt(oreCount, COL.setHex(cargoCol));
         oreCount++;
       }
 
@@ -1075,11 +1311,52 @@ export class LivingEntities3D {
         const lx = cx + sinY * 0.68;
         const lz = cz + cosY * 0.68;
         pushFire(lx, gy + 0.98, lz, 0.56, cart.id * 5, gy);
-        if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: lx, y: gy + 1.2, z: lz, color: 0xffa848, intensity: 2.0, distance: 7.5 });
+        if (dynamicLightsOut.length < 6) {
+          dynamicLightsOut.push({ x: lx, y: gy + 1.2, z: lz, color: 0xffa848, intensity: 2.2, distance: 8.5 });
         }
       }
       cartCount++;
+    }
+
+    // 6b. Swimming River Marine Creatures (Trout, Carp, River Turtles & Crabs)
+    let troutCount = 0;
+    let carpCount = 0;
+    let turtleCount = 0;
+    let crabCount = 0;
+    for (const m of snapshot.marine) {
+      const mYaw = m.facing + Math.sin(elapsedSec * 7.5 + m.phase) * 0.18;
+      const surfaceY = -0.14;
+      const leapY = m.jump > 0.02 ? m.jump * 0.72 : 0;
+      const my =
+        m.species === MarineSpecies.RiverCrab
+          ? Math.max(-0.18, heightSampler(m.x, m.y) + 0.02)
+          : surfaceY + (m.species === MarineSpecies.RiverTurtle ? 0.03 : -0.05) + leapY;
+      const pitch = m.jump > 0.05 ? Math.cos(m.jump * Math.PI) * 0.5 : 0;
+      DUMMY.position.set(m.x, my, m.y);
+      DUMMY.rotation.set(pitch, mYaw, 0, 'YXZ');
+      DUMMY.scale.setScalar(1.0);
+      DUMMY.updateMatrix();
+      if (m.species === MarineSpecies.Trout && troutCount < 16) {
+        this.troutMesh.setMatrixAt(troutCount++, DUMMY.matrix);
+      } else if (m.species === MarineSpecies.Carp && carpCount < 16) {
+        this.carpMesh.setMatrixAt(carpCount++, DUMMY.matrix);
+      } else if (m.species === MarineSpecies.RiverTurtle && turtleCount < 12) {
+        this.turtleMesh.setMatrixAt(turtleCount++, DUMMY.matrix);
+      } else if (m.species === MarineSpecies.RiverCrab && crabCount < 12) {
+        this.crabMesh.setMatrixAt(crabCount++, DUMMY.matrix);
+      }
+    }
+
+    // 6c. Live Falling 3D Water Droplets poured from Water Buckets onto Crops!
+    let dropCount = 0;
+    for (const d of snapshot.waterDrops) {
+      if (dropCount >= 48) break;
+      const gy = heightSampler(d.x, d.y);
+      DUMMY.position.set(d.x, gy + Math.max(0.04, d.z), d.y);
+      DUMMY.rotation.set(0, elapsedSec * 4 + dropCount, 0);
+      DUMMY.scale.setScalar(1.0);
+      DUMMY.updateMatrix();
+      this.waterDropMesh.setMatrixAt(dropCount++, DUMMY.matrix);
     }
 
     // 7. Soaring 3D Voxel Crows circling smoothly above Valdecuervo!
@@ -1102,26 +1379,37 @@ export class LivingEntities3D {
       this.crowMesh.setMatrixAt(i, DUMMY.matrix);
     }
 
-    // 8. Building Fires (Campfire, Shrine, Smithy, Mine, Watchtower, Tavern, Street Lanterns) & Smoke
+    // 8. Building Fires, Animated House Interior Ovens, Bright Streetlamps, Electric Grid Lights & Smoke
     for (const b of snapshot.buildings) {
       const gy = heightSampler(b.x, b.y);
       if (b.kind === BuildingKind.TownHall && b.level <= 1) {
         // Campamento Pionero warm central founding campfire!
         pushFire(b.x + 0.15, gy + 0.22, b.y + 0.65, 1.02, b.id + 4.1, gy);
-        if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: b.x + 0.15, y: gy + 1.2, z: b.y + 0.65, color: 0xffa642, intensity: 2.5, distance: 10.5 });
+        if (dynamicLightsOut.length < 6) {
+          dynamicLightsOut.push({ x: b.x + 0.15, y: gy + 1.25, z: b.y + 0.65, color: 0xffa642, intensity: 2.7, distance: 12.0 });
         }
+      } else if (b.kind === BuildingKind.House && b.stage >= 1 && (b.stage <= 2 || b.occupants > 0)) {
+        // Animated flickering baking oven flame INSIDE every built/under-construction house!
+        const rotY = ((b.id * 17) % 4) * 0.14 - 0.21;
+        const s = b.level >= 2 ? 1.14 : 1.0;
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+        const lx = 0.38 * s;
+        const lz = -0.20 * s;
+        const fx = b.x + lx * cosR + lz * sinR;
+        const fz = b.y - lx * sinR + lz * cosR;
+        pushFire(fx, gy + 0.44, fz, 0.42, b.id * 2.3);
       } else if (b.kind === BuildingKind.Shrine) {
         pushFire(b.x - 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id, gy);
         pushFire(b.x + 0.82, gy + 0.72, b.y + 0.72, 0.82, b.id + 3.1, gy);
-        pushGlowHalo(b.x, gy + 1.48, b.y, 1.55 + nightFactor * 0.7, false);
-        if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: b.x, y: gy + 1.5, z: b.y + 0.4, color: 0xffb34e, intensity: 2.3, distance: 9.0 });
+        pushGlowHalo(b.x, gy + 1.48, b.y, 1.65 + nightFactor * 0.8, false);
+        if (dynamicLightsOut.length < 6) {
+          dynamicLightsOut.push({ x: b.x, y: gy + 1.5, z: b.y + 0.4, color: 0xffb34e, intensity: 2.5, distance: 11.0 });
         }
       } else if (b.kind === BuildingKind.Smithy) {
         pushFire(b.x - 0.54, gy + 0.64, b.y + 0.08, 0.78, b.id + 1.4, gy);
-        if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: b.x - 0.4, y: gy + 1.1, z: b.y + 0.2, color: 0xff7c2e, intensity: 2.2, distance: 8.0 });
+        if (dynamicLightsOut.length < 6) {
+          dynamicLightsOut.push({ x: b.x - 0.4, y: gy + 1.1, z: b.y + 0.2, color: 0xff7c2e, intensity: 2.4, distance: 10.0 });
         }
       } else if (b.kind === BuildingKind.TribeFire) {
         pushFire(b.x, gy + 0.22, b.y, 1.05, b.id + 7.2, gy);
@@ -1132,58 +1420,83 @@ export class LivingEntities3D {
         const rotY = (b.id * 1.1) % (Math.PI * 2);
         const lx = b.x + Math.cos(rotY) * 0.20;
         const lz = b.y - Math.sin(rotY) * 0.20;
-        pushFire(lx, gy + 1.48, lz, 0.56, b.id * 2.7, gy);
-        if (dynamicLightsOut.length < 3) {
-          dynamicLightsOut.push({ x: lx, y: gy + 1.62, z: lz, color: 0xffb34d, intensity: 2.3, distance: 9.5 });
+        pushFire(lx, gy + 1.48, lz, 0.68, b.id * 2.7, gy);
+        pushGlowHalo(lx, gy + 0.08, lz, 4.4 + nightFactor * 1.8, true);
+        if (dynamicLightsOut.length < 6) {
+          dynamicLightsOut.push({ x: lx, y: gy + 1.72, z: lz, color: 0xffbd5c, intensity: 3.1, distance: 13.5 });
+        }
+      } else if (b.kind === BuildingKind.ElectricLamp) {
+        if (snapshot.powerGridOnline) {
+          // Bright warm-white powered electric streetlamp flooding the dark night!
+          pushGlowHalo(b.x, gy + 2.42, b.y, 1.85 + nightFactor * 1.25, false);
+          pushGlowHalo(b.x, gy + 0.08, b.y, 6.2 + nightFactor * 2.8, true);
+          if (dynamicLightsOut.length < 6) {
+            dynamicLightsOut.push({ x: b.x, y: gy + 2.48, z: b.y, color: 0xfff0c8, intensity: 4.2, distance: 17.5 });
+          }
+        }
+      } else if (b.kind === BuildingKind.PowerPlant && snapshot.powerGridOnline) {
+        pushGlowHalo(b.x - 0.30, gy + 1.24, b.y + 0.96, 1.45 + nightFactor * 0.7, false);
+        if (dynamicLightsOut.length < 6) {
+          dynamicLightsOut.push({ x: b.x, y: gy + 1.65, z: b.y + 0.9, color: 0xffd27a, intensity: 2.6, distance: 12.0 });
         }
       } else if (b.kind === BuildingKind.Watchtower) {
         const th = b.level === 1 ? 2.95 : b.level === 2 ? 3.45 : 3.85;
         pushFire(b.x, gy + th, b.y, 0.68, b.id * 3.3);
       } else if (b.kind === BuildingKind.Tavern) {
-        pushFire(b.x + 0.76, gy + 1.20, b.y + 1.34, 0.44, b.id * 1.9, gy);
+        pushFire(b.x + 0.76, gy + 1.20, b.y + 1.34, 0.48, b.id * 1.9, gy);
+        if (dynamicLightsOut.length < 6 && nightFactor > 0.25) {
+          dynamicLightsOut.push({ x: b.x + 0.4, y: gy + 1.6, z: b.y + 1.1, color: 0xffb354, intensity: 2.4, distance: 10.5 });
+        }
       }
 
-      // Rising Voxel Chimney Smoke from occupied Stage-3 Houses, Smithy, Tavern & Founding Campfire!
+      // Rising Voxel Chimney Smoke from occupied Stage-3 Houses, Smithy, Tavern, PowerPlant & Campfire!
       const emitsSmoke =
         (b.kind === BuildingKind.House && b.stage >= 3 && b.occupants > 0) ||
         b.kind === BuildingKind.Smithy ||
         b.kind === BuildingKind.Tavern ||
+        (b.kind === BuildingKind.PowerPlant && snapshot.powerGridOnline) ||
         (b.kind === BuildingKind.TownHall && b.level <= 1);
       if (emitsSmoke && smokeCount + 3 <= 64) {
         const cx =
-          b.kind === BuildingKind.Smithy
-            ? b.x - 0.54
-            : b.kind === BuildingKind.Tavern
-              ? b.x - 0.78
-              : b.kind === BuildingKind.TownHall
-                ? b.x + 0.15
-                : b.level >= 4
-                  ? b.x - 0.72
-                  : b.level === 3
-                    ? b.x + 0.62
-                    : b.x + 0.44;
+          b.kind === BuildingKind.PowerPlant
+            ? b.x - 0.88
+            : b.kind === BuildingKind.Smithy
+              ? b.x - 0.54
+              : b.kind === BuildingKind.Tavern
+                ? b.x - 0.78
+                : b.kind === BuildingKind.TownHall
+                  ? b.x + 0.15
+                  : b.level >= 4
+                    ? b.x - 0.72
+                    : b.level === 3
+                      ? b.x + 0.62
+                      : b.x + 0.40;
         const cz =
-          b.kind === BuildingKind.Smithy
-            ? b.y - 0.34
-            : b.kind === BuildingKind.Tavern
-              ? b.y - 0.35
-              : b.kind === BuildingKind.TownHall
-                ? b.y + 0.65
-                : b.level >= 4
-                  ? b.y - 0.35
-                  : b.y - 0.22;
+          b.kind === BuildingKind.PowerPlant
+            ? b.y - 0.58
+            : b.kind === BuildingKind.Smithy
+              ? b.y - 0.34
+              : b.kind === BuildingKind.Tavern
+                ? b.y - 0.35
+                : b.kind === BuildingKind.TownHall
+                  ? b.y + 0.65
+                  : b.level >= 4
+                    ? b.y - 0.35
+                    : b.y - 0.32;
         const cy =
-          b.kind === BuildingKind.Smithy
-            ? gy + 2.30
-            : b.kind === BuildingKind.Tavern
-              ? gy + 3.60
-              : b.kind === BuildingKind.TownHall
-                ? gy + 0.68
-                : b.level >= 4
-                  ? gy + 3.75
-                  : b.level === 3
-                    ? gy + 3.42
-                    : gy + 2.25;
+          b.kind === BuildingKind.PowerPlant
+            ? gy + 3.16
+            : b.kind === BuildingKind.Smithy
+              ? gy + 2.30
+              : b.kind === BuildingKind.Tavern
+                ? gy + 3.60
+                : b.kind === BuildingKind.TownHall
+                  ? gy + 0.68
+                  : b.level >= 4
+                    ? gy + 3.75
+                    : b.level === 3
+                      ? gy + 3.42
+                      : gy + 2.25;
         const windDriftX = Math.cos(snapshot.windAngle) * (0.28 + snapshot.windSpeed * 0.38);
         const windDriftZ = Math.sin(snapshot.windAngle) * (0.28 + snapshot.windSpeed * 0.38);
         for (let s = 0; s < 3; s++) {
@@ -1381,12 +1694,21 @@ export class LivingEntities3D {
     commit(this.toolWeaponMesh, toolCount, true);
     commit(this.bowItemMesh, bowCount, false);
     commit(this.torchItemMesh, torchCount, false);
+    commit(this.waterBucketMesh, bucketCount, false);
+    commit(this.bucketWaterMesh, bucketWaterCount, false);
+    commit(this.fuelCanMesh, fuelCanCount, false);
+    commit(this.wineGobletMesh, wineCount, false);
 
     commit(this.dogMesh, dogCount, false);
     commit(this.catMesh, catCount, false);
     commit(this.deerMesh, deerCount, false);
     commit(this.boarMesh, boarCount, false);
     commit(this.wolfMesh, wolfCount, false);
+    commit(this.troutMesh, troutCount, false);
+    commit(this.carpMesh, carpCount, false);
+    commit(this.turtleMesh, turtleCount, false);
+    commit(this.crabMesh, crabCount, false);
+    commit(this.waterDropMesh, dropCount, false);
 
     commit(this.horseMesh, cartCount, false);
     commit(this.wagonMesh, cartCount, false);

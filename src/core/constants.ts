@@ -2,7 +2,7 @@ export const SIM_HZ = 20;
 export const SIM_DT = 1 / SIM_HZ;
 export const SNAPSHOT_INTERVAL_TICKS = 2; // 10 Hz snapshots to renderer
 
-export const TICKS_PER_DAY = 2400; // 120 seconds at 1x speed = 1 full day/night cycle
+export const TICKS_PER_DAY = 4800; // 240 seconds (4 full minutes) at 1x speed for rich sunrise/sunset & living routines
 export const DAYS_PER_SEASON = 6;
 
 export const CHUNK_SIZE = 16;
@@ -25,6 +25,8 @@ export const MAX_CHRONICLE_ENTRIES = 64;
 export const MAX_LEDGER_HISTORY = 64;
 export const MAX_FOOTPATH_CELLS = 512;
 export const MAX_WATER_RIPPLES = 16;
+export const MAX_MARINE = 28;
+export const MAX_WATER_DROPS = 40;
 export const MAX_PROJECTILES = 24;
 export const MAX_FX_BURSTS = 16;
 export const MAX_CHOSEN = 2;
@@ -94,6 +96,8 @@ export const RESOURCES = [
   'Comida',
   'Pieles',
   'Monedas',
+  'Gasolina',
+  'Vino',
 ] as const;
 export type ResourceName = (typeof RESOURCES)[number];
 export const RESOURCE_COUNT = RESOURCES.length;
@@ -107,6 +111,8 @@ export const enum ResourceId {
   Comida = 5,
   Pieles = 6,
   Monedas = 7,
+  Gasolina = 8,
+  Vino = 9,
 }
 
 export const RELIGIONS = [
@@ -165,6 +171,9 @@ export const enum HeldItemKind {
   Bow = 14,
   SacredStaff = 15,
   FishingRod = 16,
+  WaterBucket = 17,
+  FuelCan = 18,
+  WineGoblet = 19,
 }
 
 export const HELD_ITEM_LABELS: Record<HeldItemKind, string> = {
@@ -185,7 +194,43 @@ export const HELD_ITEM_LABELS: Record<HeldItemKind, string> = {
   [HeldItemKind.Bow]: 'Arco recurvo',
   [HeldItemKind.SacredStaff]: 'Báculo del Elegido',
   [HeldItemKind.FishingRod]: 'Caña de pescar',
+  [HeldItemKind.WaterBucket]: 'Cubo de agua',
+  [HeldItemKind.FuelCan]: 'Bidón de gasolina',
+  [HeldItemKind.WineGoblet]: 'Copa de vino',
 };
+
+export const enum CitizenActivity {
+  None = 0,
+  EatFast = 1,
+  EatSlow = 2,
+  FishEasy = 3,
+  FishHard = 4,
+  WaterCrops = 5,
+  SitBench = 6,
+  DrinkWine = 7,
+  RefuelPlant = 8,
+  Converse = 9,
+}
+
+export const CITIZEN_ACTIVITY_LABELS: Record<CitizenActivity, string> = {
+  [CitizenActivity.None]: '',
+  [CitizenActivity.EatFast]: 'Comiendo rápido',
+  [CitizenActivity.EatSlow]: 'Comiendo con calma',
+  [CitizenActivity.FishEasy]: 'Pescando tranquilo',
+  [CitizenActivity.FishHard]: 'Luchando con un pez grande',
+  [CitizenActivity.WaterCrops]: 'Regando cultivos con cubo',
+  [CitizenActivity.SitBench]: 'Sentado en un banco',
+  [CitizenActivity.DrinkWine]: 'Brindando con vino',
+  [CitizenActivity.RefuelPlant]: 'Repostando planta eléctrica',
+  [CitizenActivity.Converse]: 'Conversando con un vecino',
+};
+
+export const enum MarineSpecies {
+  Trout = 0,
+  Carp = 1,
+  RiverTurtle = 2,
+  RiverCrab = 3,
+}
 
 export const enum ChosenPowerId {
   DawnHeal = 0,
@@ -326,6 +371,11 @@ export const enum BuildingKind {
   Watchtower = 16,
   Tavern = 17,
   Bridge = 18,
+  PowerPlant = 19,
+  ElectricLamp = 20,
+  Headquarters = 21,
+  TradeHall = 22,
+  Bench = 23,
 }
 
 export const BUILDING_LABELS: Record<BuildingKind, string> = {
@@ -348,6 +398,11 @@ export const BUILDING_LABELS: Record<BuildingKind, string> = {
   [BuildingKind.Watchtower]: 'Torre de Vigía',
   [BuildingKind.Tavern]: 'Taberna del Cuervo',
   [BuildingKind.Bridge]: 'Puente Medieval',
+  [BuildingKind.PowerPlant]: 'Planta Eléctrica',
+  [BuildingKind.ElectricLamp]: 'Farola Eléctrica',
+  [BuildingKind.Headquarters]: 'Cuartel General',
+  [BuildingKind.TradeHall]: 'Lonja de Trueque',
+  [BuildingKind.Bench]: 'Banco de Madera',
 };
 
 export const TOWNHALL_TIERS: readonly {
@@ -457,6 +512,11 @@ export type ArchitectTool =
   | 'build_market'
   | 'build_smithy'
   | 'build_shrine'
+  | 'build_powerplant'
+  | 'build_electric_lamp'
+  | 'build_hq'
+  | 'build_tradehall'
+  | 'build_bench'
   | 'sculpt_flatten'
   | 'sculpt_raise'
   | 'sculpt_lower'

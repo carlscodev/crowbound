@@ -10,16 +10,29 @@ import type {
   WorldSnapshot,
 } from '../core/types.ts';
 import { composeAmbientSpeech } from './dialogueComposer.ts';
+import { IndividualMindStore } from './individualMinds.ts';
 import { LLM_BATCH_SIZE, LLM_INTERVAL_MS, LlmBrain } from './llmBrain.ts';
 
+export interface LiveAiConversationPayload {
+  speakerAId: number;
+  speakerBId: number;
+  lineA: string;
+  lineB: string;
+  source: 'remote' | 'local';
+  factShared?: string;
+}
+
 /**
- * Hybrid AI Orchestrator:
- * Periodically enriches village intentions & ambient Spanish speech asynchronously
- * via TokenRouter LlmBrain while guaranteeing an instant deterministic localPlan() fallback.
+ * Hybrid Decentralized AI Orchestrator:
+ * - Maintains private subjective knowledge per citizen (IndividualMindStore — NO shared hive mind!)
+ * - Drives live 2-citizen back-and-forth AI conversations via real LLM (/api/llm) with instant rich local fallback
+ * - Periodically enriches citizen intentions asynchronously without blocking the simulation.
  */
 export class VillageBrain {
   readonly llm: LlmBrain;
+  readonly minds = new IndividualMindStore();
   private lastCycleMs = 0;
+  private lastConvoMs = 0;
   private cursor = 0;
 
   constructor(config?: Partial<LlmConfig>, fetchImpl?: typeof fetch) {
@@ -36,6 +49,8 @@ export class VillageBrain {
     let plan = TownPlanId.Ninguno;
     if (snapshot.raiders.length > 0) {
       plan = TownPlanId.Guardia;
+    } else if (snapshot.isHoliday) {
+      plan = TownPlanId.Fiesta;
     } else if (food < snapshot.population * 2) {
       plan = TownPlanId.Pesca;
     } else if (snapshot.homelessCount >= 3 && wood >= 14) {
@@ -74,7 +89,69 @@ export class VillageBrain {
     return { plan, aldeanos, source: 'local' };
   }
 
-  tick(snapshot: WorldSnapshot, onDirectives: (dir: LlmVillageDirectives) => void, nowMs = Date.now()): void {
+  tick(
+    snapshot: WorldSnapshot,
+    onDirectives: (dir: LlmVillageDirectives) => void,
+    onConversation?: (conv: LiveAiConversationPayload) => void,
+    nowMs = Date.now(),
+  ): void {
+    this.minds.observeOwnExperience(snapshot);
+
+    // 1. Live 2-citizen decentralized AI conversation whenever two distinct villagers meet!
+    if (
+      onConversation &&
+      snapshot.founded &&
+      !snapshot.activeConversation &&
+      nowMs - this.lastConvoMs >= 8500 &&
+      !this.llm.isInFlight()
+    ) {
+      const pair = this.minds.pickConversingPair(snapshot);
+      if (pair) {
+        this.lastConvoMs = nowMs;
+        const ctxA = this.minds.getPrivateContextLines(pair.a);
+        const ctxB = this.minds.getPrivateContextLines(pair.b);
+        const factShared = this.minds.shareKnowledgeBetween(pair.a, pair.b);
+
+        if (this.llm.isRemoteReady()) {
+          void this.llm.converseBetweenCitizens(pair.a, pair.b, ctxA, ctxB, snapshot).then((remote) => {
+            if (remote) {
+              onConversation({
+                speakerAId: pair.a.id,
+                speakerBId: pair.b.id,
+                lineA: remote.lineA,
+                lineB: remote.lineB,
+                source: 'remote',
+                factShared,
+              });
+            } else {
+              const local = this.minds.synthesizeLocalConversation(pair.a, pair.b, snapshot);
+              onConversation({
+                speakerAId: pair.a.id,
+                speakerBId: pair.b.id,
+                lineA: local.lineA,
+                lineB: local.lineB,
+                source: 'local',
+                factShared,
+              });
+            }
+          });
+          return;
+        }
+
+        const local = this.minds.synthesizeLocalConversation(pair.a, pair.b, snapshot);
+        onConversation({
+          speakerAId: pair.a.id,
+          speakerBId: pair.b.id,
+          lineA: local.lineA,
+          lineB: local.lineB,
+          source: 'local',
+          factShared,
+        });
+        return;
+      }
+    }
+
+    // 2. Periodic village intention enrichment
     if (nowMs - this.lastCycleMs < LLM_INTERVAL_MS) return;
     if (this.llm.isInFlight()) return;
     this.lastCycleMs = nowMs;

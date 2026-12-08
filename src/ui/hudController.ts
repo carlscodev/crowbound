@@ -20,6 +20,7 @@ export class HudController {
   private readonly leftCapsule: HTMLButtonElement;
   private readonly rightCapsule: HTMLDivElement;
   private readonly popover: HTMLDivElement;
+  private readonly toastEl: HTMLDivElement;
   private readonly recenterBtn: HTMLButtonElement;
   private readonly buildBtn: HTMLButtonElement;
   private readonly kingdomBtn: HTMLButtonElement;
@@ -38,6 +39,8 @@ export class HudController {
   private readonly popGrid: HTMLDivElement;
 
   private popoverOpen = false;
+  private lastToastTick = -1;
+  private toastTimer = 0;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.topBar = document.createElement('div');
@@ -61,7 +64,7 @@ export class HudController {
         <span class="hud-divider"></span>
         <span class="hud-stat"><span class="hud-stat-label">Ví</span><span class="hud-stat-val" data-k="food">0</span></span>
         <span class="hud-stat hide-narrow"><span class="hud-stat-label">Ma</span><span class="hud-stat-val" data-k="wood">0</span></span>
-        <span class="hud-stat"><span class="hud-stat-label">Mo</span><span class="hud-stat-val" data-k="coin">0</span></span>
+        <span class="hud-stat"><span class="hud-stat-label">CV</span><span class="hud-stat-val" data-k="coin">0</span></span>
       </span>
     `;
 
@@ -127,7 +130,13 @@ export class HudController {
       </svg>
     `;
 
-    root.append(this.topBar, this.popover, this.recenterBtn, this.buildBtn, this.kingdomBtn);
+    // Transient Placement & Action Feedback Toast (never blocks touch!)
+    this.toastEl = document.createElement('div');
+    this.toastEl.className = 'action-toast';
+    this.toastEl.setAttribute('role', 'status');
+    this.toastEl.setAttribute('aria-live', 'polite');
+
+    root.append(this.topBar, this.toastEl, this.popover, this.recenterBtn, this.buildBtn, this.kingdomBtn);
 
     this.popVal = this.leftCapsule.querySelector('[data-k="pop"]') as HTMLSpanElement;
     this.foodVal = this.leftCapsule.querySelector('[data-k="food"]') as HTMLSpanElement;
@@ -188,15 +197,31 @@ export class HudController {
       snapshot.weather === WeatherKind.Rain || snapshot.weather === WeatherKind.Storm
         ? ` · ${WEATHER_LABELS[snapshot.weather]}`
         : '';
-    this.seasonVal.textContent = `${seasonName}${weatherSuffix}`;
+    const holidaySuffix = snapshot.isHoliday ? ' · Fiesta' : '';
+    const powerSuffix = snapshot.powerGridOnline ? ' · Luz ON' : '';
+    this.seasonVal.textContent = `${seasonName}${weatherSuffix}${holidaySuffix}${powerSuffix}`;
 
     const speedLabel = snapshot.speed === 0 ? 'Pausa' : `${snapshot.speed}x`;
     this.speedBtn.textContent = speedLabel;
     this.speedBtn.classList.toggle('is-paused', snapshot.speed === 0);
 
+    // Clear placement/action feedback toast so the player always knows why a build succeeded or failed!
+    if (snapshot.actionFeedback && snapshot.actionFeedback.id !== this.lastToastTick) {
+      this.lastToastTick = snapshot.actionFeedback.id;
+      this.toastEl.textContent = snapshot.actionFeedback.text;
+      this.toastEl.classList.toggle('is-ok', snapshot.actionFeedback.tone === 'ok');
+      this.toastEl.classList.toggle('is-error', snapshot.actionFeedback.tone !== 'ok');
+      this.toastEl.classList.add('is-visible');
+      if (this.toastTimer) window.clearTimeout(this.toastTimer);
+      this.toastTimer = window.setTimeout(() => {
+        this.toastEl.classList.remove('is-visible');
+      }, 3400);
+    }
+
     if (this.popoverOpen) {
       this.popTitle.textContent = snapshot.settlementName;
-      this.popSub.textContent = `Barrio ${snapshot.wardLevel} · Fe ${snapshot.faith} · Elegidos ${snapshot.chosenIds.length}/2`;
+      const gridTxt = snapshot.powerGridOnline ? `Luz ${snapshot.powerFuelPct}%` : 'Luz OFF';
+      this.popSub.textContent = `Barrio ${snapshot.wardLevel} · ${snapshot.currencyValue.toFixed(2)} ${snapshot.currencySymbol} · ${gridTxt}`;
       this.popGrid.innerHTML = RESOURCES.map((name, idx) => {
         const val = snapshot.totalStock[idx] ?? 0;
         return `<div class="res-cell"><span class="res-cell-name">${name}</span><span class="mono-num">${val}</span></div>`;

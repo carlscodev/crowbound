@@ -175,18 +175,55 @@ export function stepPioneerExpedition(
  * - Wells & Taverns uplift nearby citizen morale, rest, warmth & social belonging
  * - Watchtowers (N1..N3) fire real 3D ballistic gravity arrows at nearby raiders & wolves!
  */
+export interface PowerGridStatus {
+  powerGridOnline: boolean;
+  powerFuelPct: number;
+}
+
 export function stepFunctionalBuildings(
   ecs: EcsWorld,
   ledger: ResourceLedger,
   tick: number,
   day: number,
   audioEvents: AudioCue[],
-): void {
-  // 1. Wheat Farms & Windmills periodic harvest (conserved via WORLD_SOURCE -> TOWN_TREASURY)
-  if (tick % 320 === 160) {
+  powerFuelPct = 0,
+  weatherIntensity = 0,
+  isHoliday = false,
+): PowerGridStatus {
+  // 0. Electricity Grid: PowerPlant burns Gasolina to power ElectricLamps & boost productivity!
+  let hasPowerPlant = false;
+  let nextFuel = powerFuelPct;
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.PowerPlant && (ecs.bldStage[b] ?? 0) >= 3) {
+      hasPowerPlant = true;
+      break;
+    }
+  }
+  if (hasPowerPlant) {
+    if (nextFuel > 0) {
+      nextFuel = Math.max(0, nextFuel - 0.032);
+    }
+    if (nextFuel < 28 && tick % 60 === 10) {
+      if (ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', ResourceId.Gasolina, 1, tick, 'Combustible planta eléctrica')) {
+        nextFuel = Math.min(100, nextFuel + 34);
+      }
+    }
+    for (let b = 0; b < ecs.buildingCount; b++) {
+      if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.PowerPlant) {
+        ecs.bldStockQty[b] = Math.round(nextFuel);
+      }
+    }
+  } else {
+    nextFuel = 0;
+  }
+  const powerGridOnline = hasPowerPlant && nextFuel > 1;
+
+  // 1. Progressive Wheat Farms (4 visual stages fed by Water Buckets + Rain!) & Windmills, Tavern, TradeHall, HQ
+  if (tick % 80 === 40) {
+    const rainWaterBoost = weatherIntensity > 0.45 ? 10 : 3;
     let harvested = 0;
     for (let b = 0; b < ecs.buildingCount; b++) {
-      if ((ecs.bldActive[b] ?? 0) === 0 || (ecs.bldStage[b] ?? 0) < 3) continue;
+      if ((ecs.bldActive[b] ?? 0) === 0) continue;
       const kind = (ecs.bldKind[b] ?? 0) as BuildingKind;
       const bx = ecs.bldX[b] ?? 0;
       const by = ecs.bldY[b] ?? 0;
@@ -201,29 +238,87 @@ export function stepFunctionalBuildings(
             }
           }
         }
-        const yieldAmt = hasWindmill ? 8 : 4;
-        ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Comida, yieldAmt, tick, 'Cosecha de granja');
-        ecs.bldStockQty[b] = Math.min(60, (ecs.bldStockQty[b] ?? 0) + yieldAmt);
-        harvested += yieldAmt;
-      } else if (kind === BuildingKind.Windmill) {
+        const curProg = ecs.bldProgress[b] ?? 15;
+        const nextProg = Math.min(100, curProg + rainWaterBoost + (hasWindmill ? 4 : 0));
+        ecs.bldProgress[b] = nextProg;
+        ecs.bldStage[b] = nextProg >= 90 ? 3 : nextProg >= 58 ? 2 : nextProg >= 28 ? 1 : 0;
+
+        if (nextProg >= 100) {
+          const yieldAmt = hasWindmill ? 8 : 4;
+          ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Comida, yieldAmt, tick, 'Cosecha de granja');
+          ecs.bldStockQty[b] = Math.min(60, (ecs.bldStockQty[b] ?? 0) + yieldAmt);
+          ecs.bldProgress[b] = 18;
+          ecs.bldStage[b] = 0;
+          harvested += yieldAmt;
+        }
+      } else if (kind === BuildingKind.Windmill && (ecs.bldStage[b] ?? 0) >= 3 && tick % 320 === 160) {
         ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Comida, 2, tick, 'Molienda de molino');
         harvested += 2;
+      } else if (kind === BuildingKind.Tavern && (ecs.bldStage[b] ?? 0) >= 3 && tick % 320 === 160) {
+        ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Vino, 2, tick, 'Cosecha de vino en taberna');
+      } else if (kind === BuildingKind.TradeHall && (ecs.bldStage[b] ?? 0) >= 3 && tick % 320 === 240) {
+        ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Gasolina, 2, tick, 'Trueque regional de gasolina');
+        ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Vino, 1, tick, 'Trueque regional de vino');
+        ledger.transfer('WORLD_SOURCE', 'MARKET_STALL', ResourceId.Monedas, 6, tick, 'Comercio de la Lonja');
+      } else if (kind === BuildingKind.Headquarters && (ecs.bldStage[b] ?? 0) >= 3 && tick % 240 === 120) {
+        for (let c = 0; c < ecs.citizenCount; c++) {
+          if ((ecs.citizenActive[c] ?? 0) === 0) continue;
+          ecs.needSafety[c] = Math.min(100, (ecs.needSafety[c] ?? 75) + 6);
+          if ((ecs.citizenRole[c] ?? 0) === RoleId.Guardia && (ecs.citizenWeapon[c] ?? 0) < WeaponId.Sword) {
+            ecs.citizenWeapon[c] = WeaponId.Sword;
+          }
+        }
       }
     }
     if (harvested >= 8 && tick % 960 === 160) {
-      ecs.addChronicle(tick, day, `Las granjas y molinos cosechan ${harvested} sacos de grano.`, 'positive');
+      ecs.addChronicle(tick, day, `Las granjas regadas y molinos cosechan ${harvested} sacos de grano.`, 'positive');
     }
   }
 
-  // 2. Wells & Taverns uplift nearby citizens' rest, warmth, safety & social happiness
+  // 1b. Wealth-Driven Autonomous House Expansion: wealthy citizens upgrade their own homes bigger!
+  if (tick % 360 === 180) {
+    const thresholds = [0, 42, 88, 150];
+    for (let b = 0; b < ecs.buildingCount; b++) {
+      if ((ecs.bldActive[b] ?? 0) === 0 || (ecs.bldKind[b] ?? 0) !== BuildingKind.House || (ecs.bldStage[b] ?? 0) < 3) {
+        continue;
+      }
+      const lvl = ecs.bldLevel[b] ?? 1;
+      if (lvl >= 4) continue;
+      const owner = ecs.bldOwnerId[b] ?? -1;
+      if (owner < 0 || (ecs.citizenActive[owner] ?? 0) === 0) continue;
+      const needCoin = thresholds[lvl] ?? 150;
+      const ownerCoin = ecs.citizenCoin[owner] ?? 0;
+      if (
+        ownerCoin >= needCoin &&
+        ledger.getBalance('CITIZEN_WALLET', ResourceId.Monedas) >= 12 &&
+        ledger.getBalance('TOWN_TREASURY', ResourceId.Madera) >= 6
+      ) {
+        ledger.transfer('CITIZEN_WALLET', 'WORLD_SINK', ResourceId.Monedas, 12, tick, 'Ampliación personal de hogar');
+        ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', ResourceId.Madera, 6, tick, 'Madera de ampliación');
+        ecs.citizenCoin[owner] = ownerCoin - 12;
+        ecs.bldLevel[b] = lvl + 1;
+        ecs.spawnFxBurst(FxBurstKind.Abundance, ecs.bldX[b] ?? 0, ecs.bldY[b] ?? 0, tick, 24);
+        audioEvents.push({ kind: 'hammer', intensity: 0.75 });
+        ecs.addChronicle(
+          tick,
+          day,
+          `${ecs.citizenNames[owner] ?? 'Un vecino'} amplía su casa a Nivel ${lvl + 1} con sus ahorros.`,
+          'positive',
+        );
+        break;
+      }
+    }
+  }
+
+  // 2. Wells, Taverns, Benches & Holiday cheer uplift nearby citizens' rest, warmth, safety & happiness
   if (tick % 100 === 50) {
     for (let b = 0; b < ecs.buildingCount; b++) {
       if ((ecs.bldActive[b] ?? 0) === 0 || (ecs.bldStage[b] ?? 0) < 3) continue;
       const kind = (ecs.bldKind[b] ?? 0) as BuildingKind;
-      if (kind !== BuildingKind.Well && kind !== BuildingKind.Tavern) continue;
+      if (kind !== BuildingKind.Well && kind !== BuildingKind.Tavern && kind !== BuildingKind.Bench) continue;
       const bx = ecs.bldX[b] ?? 0;
       const by = ecs.bldY[b] ?? 0;
-      const rad = kind === BuildingKind.Tavern ? 9.5 : 7.5;
+      const rad = kind === BuildingKind.Tavern ? 10.0 : kind === BuildingKind.Well ? 7.5 : 3.2;
 
       for (let c = 0; c < ecs.citizenCount; c++) {
         if ((ecs.citizenActive[c] ?? 0) === 0) continue;
@@ -232,9 +327,12 @@ export function stepFunctionalBuildings(
         if (kind === BuildingKind.Well) {
           ecs.needWarmth[c] = Math.min(100, (ecs.needWarmth[c] ?? 75) + 4);
           ecs.needSafety[c] = Math.min(100, (ecs.needSafety[c] ?? 75) + 5);
+        } else if (kind === BuildingKind.Bench) {
+          ecs.needFatigue[c] = Math.min(100, (ecs.needFatigue[c] ?? 65) + 6);
+          ecs.needSocial[c] = Math.min(100, (ecs.needSocial[c] ?? 65) + 6);
         } else {
-          ecs.needFatigue[c] = Math.min(100, (ecs.needFatigue[c] ?? 60) + 10);
-          ecs.needSocial[c] = Math.min(100, (ecs.needSocial[c] ?? 70) + 10);
+          ecs.needFatigue[c] = Math.min(100, (ecs.needFatigue[c] ?? 60) + (isHoliday ? 14 : 10));
+          ecs.needSocial[c] = Math.min(100, (ecs.needSocial[c] ?? 70) + (isHoliday ? 16 : 10));
           ecs.citizenEmotion[c] = EmotionId.Alegre;
         }
       }
@@ -313,6 +411,7 @@ export function stepFunctionalBuildings(
       }
     }
   }
+  return { powerGridOnline, powerFuelPct: nextFuel };
 }
 
 /**

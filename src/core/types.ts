@@ -1,11 +1,13 @@
 import type {
   BuildingKind,
   ChosenPowerId,
+  CitizenActivity,
   DiplomacyId,
   EmotionId,
   FxBurstKind,
   HeldItemKind,
   IntentionId,
+  MarineSpecies,
   MemoryKind,
   PetSpecies,
   ReligionId,
@@ -61,7 +63,47 @@ export interface CitizenSnapshot {
   needs: [number, number, number, number, number, number];
   traits: [number, number, number, number];
   theaterId: number;
+  activity: CitizenActivity;
+  activityPhase: number;
+  waterLevel: number;
+  benchId: number;
   recentMemories: MemorySummary[];
+}
+
+export interface MarineCreatureSnapshot {
+  id: number;
+  species: MarineSpecies;
+  x: number;
+  y: number;
+  facing: number;
+  phase: number;
+  jump: number;
+}
+
+export interface WaterDropSnapshot {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface AiConversationSnapshot {
+  speakerAId: number;
+  speakerAName: string;
+  speakerBId: number;
+  speakerBName: string;
+  lineA: string;
+  lineB: string;
+  activeTurn: 0 | 1;
+  source: 'remote' | 'local';
+  x: number;
+  y: number;
+  untilTick: number;
+}
+
+export interface ActionFeedback {
+  id: number;
+  text: string;
+  tone: 'ok' | 'warn' | 'error';
 }
 
 export interface MemorySummary {
@@ -285,9 +327,19 @@ export interface WorldSnapshot {
   marketPrices: number[]; // length 8
   totalStock: number[]; // length 8
   activeSpeaker: SpeakerSnapshot | null;
+  activeConversation: AiConversationSnapshot | null;
+  actionFeedback: ActionFeedback | null;
+  powerGridOnline: boolean;
+  powerFuelPct: number;
+  currencyValue: number;
+  currencySymbol: string;
+  isHoliday: boolean;
+  holidayName: string;
   citizens: CitizenSnapshot[];
   pets: PetSnapshot[];
   wildlife: WildlifeSnapshot[];
+  marine: MarineCreatureSnapshot[];
+  waterDrops: WaterDropSnapshot[];
   raiders: RaiderSnapshot[];
   carriages: CarriageSnapshot[];
   waterRipples: WaterRippleSnapshot[];
@@ -376,6 +428,10 @@ export interface SerializedSimState {
   chronicleJson: string;
   speakerJson: string;
   chunkOverridesJson?: string;
+  powerFuel?: number;
+  currencyValue?: number;
+  tradeVolumeWindow?: number;
+  holidayUntilDay?: number;
 }
 
 export type WorkerInMessage =
@@ -404,6 +460,17 @@ export type WorkerInMessage =
   | { type: 'sculptTerrain'; mode: SculptMode; worldX: number; worldY: number; radius: number }
   | { type: 'cycleWeather' }
   | { type: 'applyLlmDirectives'; directives: LlmVillageDirectives }
+  | {
+      type: 'applyAiConversation';
+      speakerAId: number;
+      speakerBId: number;
+      lineA: string;
+      lineB: string;
+      source: 'remote' | 'local';
+      factShared?: string;
+    }
+  | { type: 'declareHoliday' }
+  | { type: 'setDayTime'; dayTime: number }
   | { type: 'recordPlayerChat'; targetKind: 'citizen' | 'tribeMember'; targetId: number; playerText: string; replyText: string }
   | { type: 'requestSave'; requestId: number }
   | { type: 'loadState'; state: SerializedSimState }

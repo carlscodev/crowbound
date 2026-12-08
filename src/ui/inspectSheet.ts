@@ -2,7 +2,9 @@ import {
   BUILDING_LABELS,
   BuildingKind,
   CHOSEN_POWERS,
+  CITIZEN_ACTIVITY_LABELS,
   ChosenPowerId,
+  CitizenActivity,
   DIPLOMACY_STANCES,
   DiplomacyId,
   EMOTIONS,
@@ -217,7 +219,7 @@ export class InspectSheet {
         (mask, p, idx) => (snapshot.faith >= p.costFaith ? mask | (1 << idx) : mask),
         0,
       );
-      const sig = `c:${c.id}:${c.emotion}:${c.intention}:${c.insideHome}:${c.coin}:${c.isChosen}:${c.heldItem}:${c.weapon}:${c.religion}:${snapshot.chosenIds.length}:${affordMask}:${c.recentMemories.length}`;
+      const sig = `c:${c.id}:${c.emotion}:${c.intention}:${c.activity}:${c.insideHome}:${c.coin}:${c.isChosen}:${c.heldItem}:${c.weapon}:${c.religion}:${snapshot.chosenIds.length}:${affordMask}:${c.recentMemories.length}`;
       if (sig === this.lastKey) {
         // Update live numbers in-place without destroying clickable DOM buttons
         const faithEl = this.bodyEl.querySelector('[data-k="faith-val"]');
@@ -293,13 +295,13 @@ export class InspectSheet {
               ${c.insideHome ? '<span class="tag tag-positive">Durmiendo en casa</span>' : ''}
               <span class="${emotionTagClass(c.emotion)}">${EMOTIONS[c.emotion]}</span>
               <span class="tag">${RELIGIONS[c.religion]}</span>
-              <span class="mono-num">${c.coin} mo</span>
+              <span class="mono-num">${c.coin} ${snapshot.currencySymbol}</span>
             </div>
           </div>
           ${closeBtnHtml}
         </div>
         <div class="setting-row-inline">
-          <span class="sheet-meta">${c.insideHome ? 'Durmiendo en su vivienda' : escapeHtml(INTENTION_LABELS[c.intention])} · Mano: ${escapeHtml(HELD_ITEM_LABELS[c.heldItem])} · Arma: ${WEAPONS[c.weapon]}</span>
+          <span class="sheet-meta">${c.insideHome ? 'Durmiendo en su vivienda' : c.activity !== CitizenActivity.None ? escapeHtml(CITIZEN_ACTIVITY_LABELS[c.activity]) : escapeHtml(INTENTION_LABELS[c.intention])} · Mano: ${escapeHtml(HELD_ITEM_LABELS[c.heldItem])} · Arma: ${WEAPONS[c.weapon]}</span>
           <button type="button" class="action-btn ${c.isChosen ? '' : 'is-primary'}" data-act="toggleChosen" data-cid="${c.id}" ${canAppoint ? '' : 'disabled'}>${chosenBtnLabel}</button>
         </div>
         ${powersHtml}
@@ -536,7 +538,26 @@ export class InspectSheet {
       const zoneTag = b.insidePerimeter
         ? '<span class="tag tag-accent">Recinto amurallado · Con tributo</span>'
         : '<span class="tag tag-caution">Frontera libre · Sin tributo</span>';
-      const stageText = b.stage >= 3 ? 'Obra terminada' : `En construcción (${b.progress}%)`;
+      const stageText =
+        b.kind === BuildingKind.WheatFarm
+          ? b.stage <= 0
+            ? 'Tierra arada (requiere riego)'
+            : b.stage === 1
+              ? 'Brotes regados'
+              : b.stage === 2
+                ? 'Trigo en crecimiento'
+                : 'Trigo maduro para cosecha'
+          : b.kind === BuildingKind.PowerPlant
+            ? snapshot.powerGridOnline
+              ? `Red activa · ${snapshot.powerFuelPct}% Gasolina`
+              : `Sin gasolina (${snapshot.powerFuelPct}%)`
+            : b.kind === BuildingKind.ElectricLamp
+              ? snapshot.powerGridOnline
+                ? 'Iluminando (Red ON)'
+                : 'Apagada (requiere Planta Eléctrica)'
+              : b.stage >= 3
+                ? 'Obra terminada'
+                : `Construyendo bloque a bloque (${b.progress}%)`;
 
       let tierLabel = BUILDING_LABELS[b.kind];
       let upgradeBtnHtml = '';

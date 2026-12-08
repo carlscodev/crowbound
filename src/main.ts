@@ -79,6 +79,9 @@ declare global {
       foundVillage: (wx?: number, wy?: number) => void;
       guidePioneers: (wx: number, wy: number) => void;
       summonSettlers: () => void;
+      declareHoliday: () => void;
+      setDayTime: (dayTime: number) => void;
+      triggerConversation: () => Promise<boolean>;
       cycleWeather: () => void;
       toggleBuildDock: () => void;
     };
@@ -331,6 +334,26 @@ async function boot(): Promise<void> {
         }
         if (activeTool === 'build_shrine') {
           postWorker({ type: 'placeBuilding', kind: BuildingKind.Shrine, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_powerplant') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.PowerPlant, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_electric_lamp') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.ElectricLamp, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_hq') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Headquarters, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_tradehall') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.TradeHall, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_bench') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Bench, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
           return;
         }
         if (activeTool === 'sculpt_flatten') {
@@ -668,6 +691,7 @@ async function boot(): Promise<void> {
     onSetMayorPlan: (plan) => postWorker({ type: 'setMayorPlan', plan }),
     onSetTaxRate: (taxRate) => postWorker({ type: 'setTaxRate', taxRate }),
     onExpandWard: () => postWorker({ type: 'expandWard' }),
+    onDeclareHoliday: () => postWorker({ type: 'declareHoliday' }),
     onSetReligion: (religion) => postWorker({ type: 'setSettlementReligion', religion }),
     onFocusCitizen: (citizenId) => {
       const c = latestSnapshot?.citizens.find((it) => it.id === citizenId);
@@ -729,9 +753,23 @@ async function boot(): Promise<void> {
       if (kingdomDrawer.isOpen()) kingdomDrawer.update(msg.snapshot);
       const rainInt = Math.max(0, (msg.snapshot.weatherIntensity - 0.42) / 0.58);
       audio.update(msg.snapshot.dayTime, msg.snapshot.audioEvents, msg.snapshot.windSpeed, rainInt);
-      villageBrain.tick(msg.snapshot, (directives) => {
-        postWorker({ type: 'applyLlmDirectives', directives });
-      });
+      villageBrain.tick(
+        msg.snapshot,
+        (directives) => {
+          postWorker({ type: 'applyLlmDirectives', directives });
+        },
+        (conv) => {
+          postWorker({
+            type: 'applyAiConversation',
+            speakerAId: conv.speakerAId,
+            speakerBId: conv.speakerBId,
+            lineA: conv.lineA,
+            lineB: conv.lineB,
+            source: conv.source,
+            factShared: conv.factShared,
+          });
+        },
+      );
     } else if (msg.type === 'saveReady') {
       const resolver = pendingSaves.get(msg.requestId);
       if (resolver) {
@@ -896,6 +934,35 @@ async function boot(): Promise<void> {
     },
     summonSettlers: () => {
       postWorker({ type: 'summonSettlers' });
+    },
+    declareHoliday: () => {
+      postWorker({ type: 'declareHoliday' });
+    },
+    setDayTime: (dayTime) => {
+      postWorker({ type: 'setDayTime', dayTime });
+    },
+    triggerConversation: async () => {
+      if (!latestSnapshot || latestSnapshot.citizens.length < 2) return false;
+      const a = latestSnapshot.citizens[0]!;
+      const b = latestSnapshot.citizens[1]!;
+      villageBrain.minds.observeOwnExperience(latestSnapshot);
+      const ctxA = villageBrain.minds.getPrivateContextLines(a);
+      const ctxB = villageBrain.minds.getPrivateContextLines(b);
+      const factShared = villageBrain.minds.shareKnowledgeBetween(a, b);
+      const remote = villageBrain.llm.isRemoteReady()
+        ? await villageBrain.llm.converseBetweenCitizens(a, b, ctxA, ctxB, latestSnapshot)
+        : null;
+      const lines = remote ?? villageBrain.minds.synthesizeLocalConversation(a, b, latestSnapshot);
+      postWorker({
+        type: 'applyAiConversation',
+        speakerAId: a.id,
+        speakerBId: b.id,
+        lineA: lines.lineA,
+        lineB: lines.lineB,
+        source: remote ? 'remote' : 'local',
+        factShared,
+      });
+      return true;
     },
     cycleWeather: () => {
       postWorker({ type: 'cycleWeather' });
