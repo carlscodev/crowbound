@@ -57,6 +57,14 @@ export function getBuildingCollisionRadius(kind: BuildingKind, level: number, is
       return 1.24;
     case BuildingKind.Bench:
       return 0.42;
+    case BuildingKind.Hospital:
+      return 1.24;
+    case BuildingKind.Prison:
+      return 1.18;
+    case BuildingKind.MiniFence:
+      return 0.44;
+    case BuildingKind.MiniGate:
+      return isFriendly ? 0 : 0.48;
     default:
       return 0.6;
   }
@@ -277,7 +285,13 @@ export function resolveEntityCollisions(
 
   for (let i = 0; i < activeCitizens.length; i++) {
     const c = activeCitizens[i]!;
+    if ((ecs.citizenImprisonedTicks[c] ?? 0) > 0) continue;
     pushEntity(ecs.citizenX, ecs.citizenY, c, 0.28, true, ecs.citizenBenchId[c] ?? -1);
+  }
+  for (let l = 0; l < ecs.livestockCount; l++) {
+    if ((ecs.liveActive[l] ?? 0) === 1) {
+      pushEntity(ecs.liveX, ecs.liveY, l, 0.26, false);
+    }
   }
   for (let r = 0; r < ecs.raiderCount; r++) {
     if ((ecs.raiderActive[r] ?? 0) === 1) {

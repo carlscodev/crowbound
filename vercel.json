@@ -6,6 +6,12 @@
   "functions": {
     "api/llm/v1/chat/completions.ts": {
       "maxDuration": 60
+    },
+    "api/tts/speak.ts": {
+      "maxDuration": 20
+    },
+    "api/saves/index.ts": {
+      "maxDuration": 20
     }
   }
 }

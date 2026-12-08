@@ -6,6 +6,8 @@ import {
   type ArchitectTool,
   BUILDING_LABELS,
   BuildingKind,
+  FloorTileKind,
+  LivestockSpecies,
   ResourceId,
   type SculptMode,
   WALL_SHAPE_LABELS,
@@ -24,6 +26,13 @@ import { DioramaCamera } from './render/camera.ts';
 import { pickEntityAtScreen3D, screenToWorld3D } from './render/projection.ts';
 import type { WallPreviewCell } from './render/weather3d.ts';
 import { WorldRenderer } from './render/worldRenderer.ts';
+import {
+  downloadWorldFromCloud,
+  exportWorldToJsonFile,
+  flushPendingCloudSaveIfOnline,
+  getOrCreateWorldSyncCode,
+  uploadWorldToCloud,
+} from './save/cloudSync.ts';
 import { SaveManager } from './save/saveManager.ts';
 import { FrameMetrics, type FrameTelemetrySnapshot } from './telemetry/frameMetrics.ts';
 import { BuildBar } from './ui/buildBar.ts';
@@ -76,6 +85,10 @@ declare global {
       demolishAt: (wx: number, wy: number, buildingId?: number) => void;
       clearNatureAt: (wx: number, wy: number, radius?: number) => void;
       sculptTerrain: (mode: SculptMode, wx: number, wy: number, radius?: number) => void;
+      paintFloor: (floorKind: FloorTileKind, wx: number, wy: number, radius?: number) => void;
+      spawnLivestock: (species: LivestockSpecies, wx: number, wy: number) => void;
+      toggleSpaceOrbit: () => boolean;
+      getSpaceInfo: () => { distance: number; spaceBlend: number; inSpace: boolean };
       foundVillage: (wx?: number, wy?: number) => void;
       guidePioneers: (wx: number, wy: number) => void;
       summonSettlers: () => void;
@@ -104,6 +117,16 @@ async function boot(): Promise<void> {
   const saveManager = new SaveManager();
   const villageBrain = new VillageBrain();
   const metrics = new FrameMetrics();
+
+  // Register Offline-First PWA Service Worker so Valdecuervo plays 100% without internet!
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !qaMode) {
+    window.addEventListener('load', () => {
+      void navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+  window.addEventListener('online', () => {
+    void flushPendingCloudSaveIfOnline();
+  });
 
   const storedLlm = await saveManager.loadLlmConfig();
   if (storedLlm) {
@@ -236,6 +259,46 @@ async function boot(): Promise<void> {
     return preview;
   };
 
+  const toolToFloorKind = (tool: ArchitectTool): FloorTileKind | null => {
+    switch (tool) {
+      case 'floor_wood':
+        return FloorTileKind.WoodDeck;
+      case 'floor_stone':
+        return FloorTileKind.StonePaving;
+      case 'floor_grass':
+        return FloorTileKind.GrassTurf;
+      case 'floor_dirt':
+        return FloorTileKind.DirtSoil;
+      case 'floor_mud':
+        return FloorTileKind.MudPath;
+      case 'floor_sand':
+        return FloorTileKind.SandDesert;
+      case 'floor_lava':
+        return FloorTileKind.LavaChannel;
+      case 'floor_clear':
+        return FloorTileKind.None;
+      default:
+        return null;
+    }
+  };
+
+  const toolToLivestockSpecies = (tool: ArchitectTool): LivestockSpecies | null => {
+    switch (tool) {
+      case 'spawn_hen':
+        return LivestockSpecies.Hen;
+      case 'spawn_rooster':
+        return LivestockSpecies.Rooster;
+      case 'spawn_cow':
+        return LivestockSpecies.Cow;
+      case 'spawn_sheep':
+        return LivestockSpecies.Sheep;
+      case 'spawn_pig':
+        return LivestockSpecies.Pig;
+      default:
+        return null;
+    }
+  };
+
   const clearWallDrag = (): void => {
     wallDragState = null;
     wallPreviewCells = [];
@@ -356,6 +419,32 @@ async function boot(): Promise<void> {
           postWorker({ type: 'placeBuilding', kind: BuildingKind.Bench, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
           return;
         }
+        if (activeTool === 'build_hospital') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Hospital, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_prison') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.Prison, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_mini_fence') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.MiniFence, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        if (activeTool === 'build_mini_gate') {
+          postWorker({ type: 'placeBuilding', kind: BuildingKind.MiniGate, worldX: wpos.wx, worldY: wpos.wy, level: 1 });
+          return;
+        }
+        const floorKind = toolToFloorKind(activeTool);
+        if (floorKind !== null) {
+          postWorker({ type: 'paintFloor', floorKind, worldX: wpos.wx, worldY: wpos.wy, radius: 0 });
+          return;
+        }
+        const liveSpecies = toolToLivestockSpecies(activeTool);
+        if (liveSpecies !== null) {
+          postWorker({ type: 'spawnLivestock', species: liveSpecies, worldX: wpos.wx, worldY: wpos.wy });
+          return;
+        }
         if (activeTool === 'sculpt_flatten') {
           postWorker({ type: 'sculptTerrain', mode: 'flatten', worldX: wpos.wx, worldY: wpos.wy, radius: 3.4 });
           return;
@@ -438,15 +527,26 @@ async function boot(): Promise<void> {
     hoverWorld = { wx: wp.wx, wz: wp.wy };
   });
 
-  // Tactile drag-to-draw walls (Line, Square, Circle, Octagon, Freehand) & drag-sweep tree clearing!
+  // Tactile drag-to-draw walls, continuous sandbox floor painting & drag-sweep tree clearing!
   let lastChopX = Number.NaN;
   let lastChopY = Number.NaN;
+  let lastPaintTx = Number.NaN;
+  let lastPaintTy = Number.NaN;
   camera.setPrimaryDragHooks({
     shouldCapture: () =>
-      (activeTool === 'build_wall' || activeTool === 'chop_tree') && !kingdomDrawer.isOpen() && latestSnapshot !== null,
+      (activeTool === 'build_wall' || activeTool === 'chop_tree' || toolToFloorKind(activeTool) !== null) &&
+      !kingdomDrawer.isOpen() &&
+      latestSnapshot !== null,
     onStart: (sx, sy) => {
       hud.closePopover();
       const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
+      const fk = toolToFloorKind(activeTool);
+      if (fk !== null) {
+        lastPaintTx = Math.floor(wp.wx);
+        lastPaintTy = Math.floor(wp.wy);
+        postWorker({ type: 'paintFloor', floorKind: fk, worldX: wp.wx, worldY: wp.wy, radius: 0 });
+        return;
+      }
       if (activeTool === 'chop_tree') {
         lastChopX = wp.wx;
         lastChopY = wp.wy;
@@ -466,6 +566,17 @@ async function boot(): Promise<void> {
     onMove: (sx, sy) => {
       const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
       hoverWorld = { wx: wp.wx, wz: wp.wy };
+      const fk = toolToFloorKind(activeTool);
+      if (fk !== null) {
+        const tx = Math.floor(wp.wx);
+        const ty = Math.floor(wp.wy);
+        if (tx !== lastPaintTx || ty !== lastPaintTy) {
+          lastPaintTx = tx;
+          lastPaintTy = ty;
+          postWorker({ type: 'paintFloor', floorKind: fk, worldX: wp.wx, worldY: wp.wy, radius: 0 });
+        }
+        return;
+      }
       if (activeTool === 'chop_tree') {
         if (!Number.isFinite(lastChopX) || Math.hypot(wp.wx - lastChopX, wp.wy - lastChopY) >= 1.15) {
           lastChopX = wp.wx;
@@ -495,6 +606,11 @@ async function boot(): Promise<void> {
       wallPreviewCells = evaluateWallPreview(cells, wallDragState.shape, buildBar.getWallLevel());
     },
     onEnd: (sx, sy) => {
+      if (toolToFloorKind(activeTool) !== null) {
+        lastPaintTx = Number.NaN;
+        lastPaintTy = Number.NaN;
+        return;
+      }
       if (activeTool === 'chop_tree') {
         lastChopX = Number.NaN;
         lastChopY = Number.NaN;
@@ -549,6 +665,10 @@ async function boot(): Promise<void> {
     },
     onRecenter: () => {
       camera.recenterOn(latestSnapshot?.settlementX ?? 0, latestSnapshot?.settlementY ?? 0);
+    },
+    onToggleSpaceOrbit: () => {
+      const enteringSpace = camera.toggleSpaceOrbit(latestSnapshot?.settlementX ?? 0, latestSnapshot?.settlementY ?? 0);
+      hud.setSpaceActive(enteringSpace);
     },
     onToggleBuildDock: () => {
       if (kingdomDrawer.isOpen()) kingdomDrawer.close();
@@ -715,6 +835,52 @@ async function boot(): Promise<void> {
       }
       return res.message;
     },
+    onCloudUpload: async (syncCode) => {
+      const state = await requestSerializedState();
+      await saveManager.saveAtomic(state);
+      const res = await uploadWorldToCloud(syncCode, state, {
+        settlementName: latestSnapshot?.settlementName ?? 'Valdecuervo',
+        day: latestSnapshot?.day ?? 1,
+        population: latestSnapshot?.population ?? 4,
+      });
+      return res.message;
+    },
+    onCloudDownload: async (syncCode) => {
+      const res = await downloadWorldFromCloud(syncCode);
+      if (res.ok && res.state) {
+        await saveManager.saveAtomic(res.state);
+        postWorker({ type: 'loadState', state: res.state });
+      }
+      return res.message;
+    },
+    onExportJson: async () => {
+      const state = await requestSerializedState();
+      const code = getOrCreateWorldSyncCode(state.seed);
+      exportWorldToJsonFile(state, code);
+      return `Archivo valdecuervo-${code.toLowerCase()}.json descargado para compartir sin internet.`;
+    },
+    onImportJson: async (rawJson) => {
+      try {
+        const parsed = JSON.parse(rawJson) as SerializedSimState;
+        if (!parsed || typeof parsed.seed !== 'number' || typeof parsed.citizensJson !== 'string') {
+          return 'Archivo JSON de mundo inválido.';
+        }
+        await saveManager.saveAtomic(parsed);
+        postWorker({ type: 'loadState', state: parsed });
+        return `Mundo importado correctamente (Día ${Math.floor((parsed.tick ?? 0) / 1200) + 1}).`;
+      } catch {
+        return 'Error al leer el archivo JSON.';
+      }
+    },
+    getWorldSyncCode: () => getOrCreateWorldSyncCode(latestSnapshot?.seed ?? DEFAULT_SEED),
+    onUpdateVoiceConfig: (mode, elevenKey) => {
+      audio.voiceEngine.setMode(mode);
+      audio.voiceEngine.setCustomApiKey(elevenKey);
+    },
+    getVoiceConfig: () => ({
+      mode: audio.voiceEngine.getMode(),
+      elevenKey: audio.voiceEngine.getCustomApiKey(),
+    }),
     onResetWorld: () => {
       selection = null;
       inspectSheet.setTarget(null, null);
@@ -743,6 +909,7 @@ async function boot(): Promise<void> {
     hudRoot.appendChild(qaEl);
   }
 
+  let lastSpokenKey = '';
   worker.onmessage = (ev: MessageEvent<WorkerOutMessage>): void => {
     const msg = ev.data;
     if (msg.type === 'snapshot') {
@@ -753,6 +920,41 @@ async function boot(): Promise<void> {
       if (kingdomDrawer.isOpen()) kingdomDrawer.update(msg.snapshot);
       const rainInt = Math.max(0, (msg.snapshot.weatherIntensity - 0.42) / 0.58);
       audio.update(msg.snapshot.dayTime, msg.snapshot.audioEvents, msg.snapshot.windSpeed, rainInt);
+
+      // Trigger expressive Simlish / ElevenLabs villager speech synced to live speech balloons!
+      const conv = msg.snapshot.activeConversation;
+      if (conv && msg.snapshot.tick <= conv.untilTick) {
+        const spId = conv.activeTurn === 1 ? conv.speakerBId : conv.speakerAId;
+        const line = conv.activeTurn === 1 ? conv.lineB : conv.lineA;
+        const spKey = `conv:${conv.untilTick}:${conv.activeTurn}`;
+        if (spKey !== lastSpokenKey) {
+          lastSpokenKey = spKey;
+          const cit = msg.snapshot.citizens.find((it) => it.id === spId);
+          if (cit) {
+            audio.speakVillagerLine(line, {
+              sexAge: cit.sexAge,
+              ageYears: cit.ageYears,
+              emotion: cit.emotion,
+              seed: cit.id + conv.activeTurn,
+            });
+          }
+        }
+      } else if (msg.snapshot.activeSpeaker && msg.snapshot.activeSpeaker.text.length > 0) {
+        const sp = msg.snapshot.activeSpeaker;
+        const spKey = `sp:${sp.citizenId}:${sp.text}`;
+        if (spKey !== lastSpokenKey) {
+          lastSpokenKey = spKey;
+          const cit = msg.snapshot.citizens.find((it) => it.id === sp.citizenId);
+          if (cit) {
+            audio.speakVillagerLine(sp.text, {
+              sexAge: cit.sexAge,
+              ageYears: cit.ageYears,
+              emotion: cit.emotion,
+              seed: cit.id,
+            });
+          }
+        }
+      }
       villageBrain.tick(
         msg.snapshot,
         (directives) => {
@@ -814,6 +1016,7 @@ async function boot(): Promise<void> {
     lastNow = now;
 
     camera.update(dtSec);
+    hud.setSpaceActive(camera.isInSpace());
     renderer.render(
       latestSnapshot,
       camera,
@@ -923,6 +1126,22 @@ async function boot(): Promise<void> {
     sculptTerrain: (mode, wx, wy, radius = 3.4) => {
       postWorker({ type: 'sculptTerrain', mode, worldX: wx, worldY: wy, radius });
     },
+    paintFloor: (floorKind, wx, wy, radius = 0) => {
+      postWorker({ type: 'paintFloor', floorKind, worldX: wx, worldY: wy, radius });
+    },
+    spawnLivestock: (species, wx, wy) => {
+      postWorker({ type: 'spawnLivestock', species, worldX: wx, worldY: wy });
+    },
+    toggleSpaceOrbit: () => {
+      const enteringSpace = camera.toggleSpaceOrbit(latestSnapshot?.settlementX ?? 0, latestSnapshot?.settlementY ?? 0);
+      hud.setSpaceActive(enteringSpace);
+      return enteringSpace;
+    },
+    getSpaceInfo: () => ({
+      distance: Math.round(camera.distance * 10) / 10,
+      spaceBlend: Math.round(camera.getSpaceBlend() * 100) / 100,
+      inSpace: camera.isInSpace(),
+    }),
     foundVillage: (wx, wy) => {
       postWorker({ type: 'foundVillage', worldX: wx, worldY: wy });
       if (wx !== undefined && wy !== undefined) {

@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import {
+  BodyBuild,
   BuildingKind,
   CitizenActivity,
   FxBurstKind,
   HeldItemKind,
+  LivestockSpecies,
+  MAX_LIVESTOCK,
   MarineSpecies,
   PetSpecies,
   RoleId,
@@ -68,15 +71,145 @@ const ROLE_HAT_COLORS: Record<RoleId, number> = {
   [RoleId.Aprendiz]: 0x70563c,
 };
 
+const SKIN_TONES = [0xf5d4b8, 0xecc4a0, 0xd9a67d, 0xc0865c, 0x9c6542, 0x73472c] as const;
+const HAIR_TONES = [0x3b2618, 0x1e1b20, 0x7c3e24, 0xd4a246, 0x5c3c24, 0x9a5c32] as const;
+const FEMALE_DRESS_ACCENTS = [0xc95a6b, 0x5c85a6, 0x6ca164, 0xc79248, 0x8b63a3, 0xb85648] as const;
+const BODY_BUILD_SCALES: Record<BodyBuild, readonly [number, number]> = {
+  [BodyBuild.Slim]: [0.84, 1.02],
+  [BodyBuild.Athletic]: [1.02, 1.03],
+  [BodyBuild.Sturdy]: [1.22, 0.98],
+  [BodyBuild.Tall]: [0.95, 1.15],
+  [BodyBuild.Short]: [1.04, 0.87],
+};
+
 // ---------------- PREMIUM MICRO-VOXEL CHARACTER PARTS ----------------
 
 function buildVoxelTorsoGeo(): THREE.BufferGeometry {
-  // Stepped medieval voxel tunic + leather belt + golden buckle (white tintable base!)
+  // Male stepped medieval voxel tunic + leather belt + golden buckle (white tintable base!)
   return mergeColoredGeometries([
     { geometry: new THREE.BoxGeometry(0.32, 0.34, 0.22), color: 0xffffff, position: [0, 0.02, 0] },
     { geometry: new THREE.BoxGeometry(0.34, 0.07, 0.24), color: 0x4a3420, position: [0, -0.10, 0] },
     { geometry: new THREE.BoxGeometry(0.08, 0.06, 0.25), color: 0xe8be54, position: [0, -0.10, 0.01] },
     { geometry: new THREE.BoxGeometry(0.36, 0.08, 0.23), color: 0xebe6dd, position: [0, 0.16, 0] },
+  ]);
+}
+
+function buildFemaleVoxelTorsoGeo(): THREE.BufferGeometry {
+  // Distinct Female voxel bodice + cinched sash waist + flared medieval skirt/dress hem!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.28, 0.22, 0.20), color: 0xffffff, position: [0, 0.08, 0] },
+    { geometry: new THREE.BoxGeometry(0.25, 0.06, 0.21), color: 0xf4ece0, position: [0, 0.18, 0.01] },
+    { geometry: new THREE.BoxGeometry(0.30, 0.06, 0.22), color: 0xd9a844, position: [0, -0.04, 0] },
+    // Flared layered dress skirt
+    { geometry: new THREE.BoxGeometry(0.36, 0.14, 0.28), color: 0xf5f5f5, position: [0, -0.13, 0] },
+    { geometry: new THREE.BoxGeometry(0.42, 0.14, 0.32), color: 0xe6e6e6, position: [0, -0.25, 0] },
+  ]);
+}
+
+function buildFemaleVoxelHairGeo(): THREE.BufferGeometry {
+  // Distinct Female longer cascading voxel hair + twin side locks + braided bun!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.32, 0.10, 0.32), color: 0xffffff, position: [0, 0.02, 0] },
+    // Cascading back tresses reaching shoulder blades
+    { geometry: new THREE.BoxGeometry(0.32, 0.28, 0.10), color: 0xefefef, position: [0, -0.14, -0.14] },
+    // Soft side locks framing the face
+    { geometry: new THREE.BoxGeometry(0.07, 0.22, 0.10), color: 0xf4f4f4, position: [-0.15, -0.09, 0.06] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.22, 0.10), color: 0xf4f4f4, position: [0.15, -0.09, 0.06] },
+    // Decorative back bun & ribbon accent
+    { geometry: new THREE.BoxGeometry(0.14, 0.14, 0.10), color: 0xe8e8e8, position: [0, -0.02, -0.20] },
+    { geometry: new THREE.BoxGeometry(0.26, 0.045, 0.06), color: 0xe3626a, position: [0, 0.08, 0.13] },
+  ]);
+}
+
+function buildPistolGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.055, 0.07, 0.24), color: 0x383f48, position: [0, 0.05, 0.08] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.13, 0.07), color: 0x6e4828, position: [0, -0.04, -0.02], rotation: [0.22, 0, 0] },
+    { geometry: new THREE.BoxGeometry(0.03, 0.03, 0.06), color: 0xdcb44e, position: [0, 0.08, 0.18] },
+  ]);
+}
+
+function buildRifleGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.05, 0.055, 0.56), color: 0x333a42, position: [0, 0.04, 0.24] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.10, 0.36), color: 0x734a27, position: [0, -0.01, -0.02] },
+    { geometry: new THREE.BoxGeometry(0.055, 0.12, 0.14), color: 0x5c3a1e, position: [0, -0.03, -0.22] },
+    { geometry: new THREE.BoxGeometry(0.035, 0.04, 0.04), color: 0xe8c456, position: [0, 0.08, 0.48] },
+  ]);
+}
+
+// ---------------- PURE VOXEL BARNYARD LIVESTOCK (HEN, ROOSTER, COW, SHEEP, PIG) ----------------
+
+function buildHenGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.22, 0.18, 0.28), color: 0xf4ede0, position: [0, 0.17, 0] },
+    { geometry: new THREE.BoxGeometry(0.14, 0.14, 0.14), color: 0xfaf5eb, position: [0, 0.28, 0.14] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.05, 0.08), color: 0xe69c2e, position: [0, 0.27, 0.24] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.07, 0.08), color: 0xd43832, position: [0, 0.37, 0.14] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.12, 0.08), color: 0xe4dac8, position: [0, 0.24, -0.16] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.10, 0.04), color: 0xd98b24, position: [-0.06, 0.05, 0.02] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.10, 0.04), color: 0xd98b24, position: [0.06, 0.05, 0.02] },
+  ]);
+}
+
+function buildRoosterGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.24, 0.20, 0.30), color: 0x8f3a28, position: [0, 0.20, 0] },
+    { geometry: new THREE.BoxGeometry(0.16, 0.16, 0.16), color: 0xb85232, position: [0, 0.34, 0.15] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.05, 0.09), color: 0xefa530, position: [0, 0.33, 0.26] },
+    { geometry: new THREE.BoxGeometry(0.05, 0.11, 0.12), color: 0xe32d2d, position: [0, 0.46, 0.15] },
+    { geometry: new THREE.BoxGeometry(0.12, 0.22, 0.12), color: 0x244f3c, position: [0, 0.32, -0.18], rotation: [-0.35, 0, 0] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.12, 0.04), color: 0xd98b24, position: [-0.06, 0.06, 0.02] },
+    { geometry: new THREE.BoxGeometry(0.04, 0.12, 0.04), color: 0xd98b24, position: [0.06, 0.06, 0.02] },
+  ]);
+}
+
+function buildCowGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.46, 0.42, 0.78), color: 0xf4f0e8, position: [0, 0.48, 0] },
+    // Classic dark dairy cow spots
+    { geometry: new THREE.BoxGeometry(0.48, 0.20, 0.26), color: 0x2a2726, position: [0, 0.52, -0.12] },
+    { geometry: new THREE.BoxGeometry(0.48, 0.16, 0.20), color: 0x2a2726, position: [0, 0.44, 0.22] },
+    // Cow head, pink muzzle & short horns
+    { geometry: new THREE.BoxGeometry(0.32, 0.30, 0.30), color: 0xf0ebe2, position: [0, 0.62, 0.46] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.14, 0.12), color: 0xe8a5a8, position: [0, 0.54, 0.62] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.12, 0.06), color: 0xd8cdb8, position: [-0.15, 0.80, 0.44] },
+    { geometry: new THREE.BoxGeometry(0.06, 0.12, 0.06), color: 0xd8cdb8, position: [0.15, 0.80, 0.44] },
+    { geometry: new THREE.BoxGeometry(0.18, 0.10, 0.18), color: 0xeba7ac, position: [0, 0.24, -0.12] },
+    // 4 sturdy legs
+    { geometry: new THREE.BoxGeometry(0.11, 0.30, 0.11), color: 0x3b3532, position: [-0.14, 0.15, 0.26] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.30, 0.11), color: 0x3b3532, position: [0.14, 0.15, 0.26] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.30, 0.11), color: 0x3b3532, position: [-0.14, 0.15, -0.26] },
+    { geometry: new THREE.BoxGeometry(0.11, 0.30, 0.11), color: 0x3b3532, position: [0.14, 0.15, -0.26] },
+  ]);
+}
+
+function buildSheepGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    // Fluffy cream-white wool block body
+    { geometry: new THREE.BoxGeometry(0.42, 0.36, 0.56), color: 0xf7f4ec, position: [0, 0.36, 0] },
+    { geometry: new THREE.BoxGeometry(0.36, 0.10, 0.46), color: 0xede8dc, position: [0, 0.56, 0] },
+    // Dark charcoal face + wool crown
+    { geometry: new THREE.BoxGeometry(0.22, 0.22, 0.24), color: 0x383432, position: [0, 0.44, 0.34] },
+    { geometry: new THREE.BoxGeometry(0.24, 0.10, 0.18), color: 0xf7f4ec, position: [0, 0.56, 0.30] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.22, 0.08), color: 0x2f2b29, position: [-0.12, 0.11, 0.18] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.22, 0.08), color: 0x2f2b29, position: [0.12, 0.11, 0.18] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.22, 0.08), color: 0x2f2b29, position: [-0.12, 0.11, -0.18] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.22, 0.08), color: 0x2f2b29, position: [0.12, 0.11, -0.18] },
+  ]);
+}
+
+function buildPigGeo(): THREE.BufferGeometry {
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.36, 0.30, 0.54), color: 0xf09fa4, position: [0, 0.29, 0] },
+    { geometry: new THREE.BoxGeometry(0.28, 0.26, 0.26), color: 0xf5acb0, position: [0, 0.32, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.16, 0.12, 0.09), color: 0xd97b82, position: [0, 0.28, 0.47] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.08, 0.05), color: 0xe68d94, position: [-0.12, 0.44, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.08, 0.05), color: 0xe68d94, position: [0.12, 0.44, 0.32] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.16, 0.08), color: 0xd9848b, position: [-0.12, 0.08, 0.17] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.16, 0.08), color: 0xd9848b, position: [0.12, 0.08, 0.17] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.16, 0.08), color: 0xd9848b, position: [-0.12, 0.08, -0.17] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.16, 0.08), color: 0xd9848b, position: [0.12, 0.08, -0.17] },
   ]);
 }
 
@@ -367,16 +500,20 @@ export class LivingEntities3D {
   private readonly shockMat: THREE.MeshBasicMaterial;
   private readonly beaconBeamMat: THREE.MeshBasicMaterial;
 
-  // Articulated 10-Part Hybrid IK Voxel Humanoid InstancedMeshes (5 draw calls total!)
+  // Articulated 10-Part Hybrid IK Voxel Humanoid InstancedMeshes (Distinct Male & Female Voxel Skins!)
   private readonly torsoMesh: THREE.InstancedMesh;
+  private readonly femaleTorsoMesh: THREE.InstancedMesh;
   private readonly headMesh: THREE.InstancedMesh;
   private readonly hatMesh: THREE.InstancedMesh;
+  private readonly femaleHairMesh: THREE.InstancedMesh;
   private readonly upperLimbMesh: THREE.InstancedMesh;
   private readonly lowerLimbMesh: THREE.InstancedMesh;
 
   // Visible 3D Voxel Hand-Held Item InstancedMeshes
   private readonly carryItemMesh: THREE.InstancedMesh;
   private readonly toolWeaponMesh: THREE.InstancedMesh;
+  private readonly pistolItemMesh: THREE.InstancedMesh;
+  private readonly rifleItemMesh: THREE.InstancedMesh;
   private readonly bowItemMesh: THREE.InstancedMesh;
   private readonly torchItemMesh: THREE.InstancedMesh;
   private readonly waterBucketMesh: THREE.InstancedMesh;
@@ -384,9 +521,14 @@ export class LivingEntities3D {
   private readonly fuelCanMesh: THREE.InstancedMesh;
   private readonly wineGobletMesh: THREE.InstancedMesh;
 
-  // Voxel Animals, Marine Creatures, Water Droplets, Wagon & Soaring Valdecuervo Crows
+  // Voxel Animals, Barnyard Livestock, Marine Creatures, Water Droplets, Wagon & Soaring Valdecuervo Crows
   private readonly dogMesh: THREE.InstancedMesh;
   private readonly catMesh: THREE.InstancedMesh;
+  private readonly henMesh: THREE.InstancedMesh;
+  private readonly roosterMesh: THREE.InstancedMesh;
+  private readonly cowMesh: THREE.InstancedMesh;
+  private readonly sheepMesh: THREE.InstancedMesh;
+  private readonly pigMesh: THREE.InstancedMesh;
   private readonly deerMesh: THREE.InstancedMesh;
   private readonly boarMesh: THREE.InstancedMesh;
   private readonly wolfMesh: THREE.InstancedMesh;
@@ -408,6 +550,7 @@ export class LivingEntities3D {
   private readonly emberMesh: THREE.InstancedMesh;
   private readonly smokeMesh: THREE.InstancedMesh;
   private readonly arrowMesh: THREE.InstancedMesh;
+  private readonly bulletMesh: THREE.InstancedMesh;
   private readonly haloMesh: THREE.InstancedMesh;
   private readonly shockMesh: THREE.InstancedMesh;
   private readonly pioneerBeaconMesh: THREE.Mesh;
@@ -506,13 +649,17 @@ export class LivingEntities3D {
 
     const MAX_HUMANS = 96;
     this.torsoMesh = addInst(buildVoxelTorsoGeo(), this.whiteStdMat, MAX_HUMANS, true, true);
+    this.femaleTorsoMesh = addInst(buildFemaleVoxelTorsoGeo(), this.whiteStdMat, MAX_HUMANS, true, true);
     this.headMesh = addInst(buildVoxelHeadGeo(), this.whiteStdMat, MAX_HUMANS, false, true);
     this.hatMesh = addInst(buildVoxelHatGeo(), this.whiteStdMat, MAX_HUMANS, false, true);
+    this.femaleHairMesh = addInst(buildFemaleVoxelHairGeo(), this.whiteStdMat, MAX_HUMANS, false, true);
     this.upperLimbMesh = addInst(new THREE.BoxGeometry(0.095, 0.19, 0.095), plainWhiteMat, MAX_HUMANS * 4, false, true);
     this.lowerLimbMesh = addInst(new THREE.BoxGeometry(0.088, 0.19, 0.095), plainWhiteMat, MAX_HUMANS * 4, false, true);
 
     this.carryItemMesh = addInst(new THREE.BoxGeometry(0.24, 0.20, 0.22), plainWhiteMat, MAX_HUMANS, false, true);
     this.toolWeaponMesh = addInst(new THREE.BoxGeometry(0.06, 0.62, 0.06), plainWhiteMat, MAX_HUMANS, false, true);
+    this.pistolItemMesh = addInst(buildPistolGeo(), this.stdMat, 32, false, true);
+    this.rifleItemMesh = addInst(buildRifleGeo(), this.stdMat, 32, false, true);
     this.bowItemMesh = addInst(buildBowGeo(), this.stdMat, 32, false, true);
     this.torchItemMesh = addInst(buildTorchGeo(), this.stdMat, 48, false, true);
     this.waterBucketMesh = addInst(buildWaterBucketGeo(), this.stdMat, 32, false, true);
@@ -523,6 +670,11 @@ export class LivingEntities3D {
 
     this.dogMesh = addInst(buildDogGeo(), this.stdMat, 16, false, true);
     this.catMesh = addInst(buildCatGeo(), this.stdMat, 16, false, true);
+    this.henMesh = addInst(buildHenGeo(), this.stdMat, MAX_LIVESTOCK, false, true);
+    this.roosterMesh = addInst(buildRoosterGeo(), this.stdMat, 16, false, true);
+    this.cowMesh = addInst(buildCowGeo(), this.stdMat, 16, true, true);
+    this.sheepMesh = addInst(buildSheepGeo(), this.stdMat, 16, false, true);
+    this.pigMesh = addInst(buildPigGeo(), this.stdMat, 16, false, true);
     this.deerMesh = addInst(buildDeerGeo(), this.stdMat, 32, false, true);
     this.boarMesh = addInst(buildBoarGeo(), this.stdMat, 24, false, true);
     this.wolfMesh = addInst(buildWolfGeo(), this.stdMat, 24, false, true);
@@ -546,6 +698,8 @@ export class LivingEntities3D {
     this.emberMesh = addInst(new THREE.BoxGeometry(0.065, 0.065, 0.065), this.flameCoreMat, 128, false, false);
     this.smokeMesh = addInst(new THREE.BoxGeometry(0.26, 0.24, 0.26), this.smokeMat, 64, false, false);
     this.arrowMesh = addInst(buildArrowGeo(), this.stdMat, 32, false, false);
+    const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe46b });
+    this.bulletMesh = addInst(new THREE.BoxGeometry(0.055, 0.055, 0.42), bulletMat, 32, false, false);
     this.haloMesh = addInst(new THREE.RingGeometry(0.36, 0.48, 24), this.haloMat, 16, false, false);
     this.shockMesh = addInst(new THREE.BoxGeometry(1.2, 0.8, 1.2), this.shockMat, 16, false, false);
 
@@ -609,10 +763,16 @@ export class LivingEntities3D {
     walkHeightSampler: (wx: number, wz: number) => number = (x, z) => sampleWalkHeight(snapshot.seed, x, z),
   ): void {
     let humanCount = 0;
+    let maleTorsoCount = 0;
+    let femaleTorsoCount = 0;
+    let maleHatCount = 0;
+    let femaleHairCount = 0;
     let upperLimbCount = 0;
     let lowerLimbCount = 0;
     let carryCount = 0;
     let toolCount = 0;
+    let pistolCount = 0;
+    let rifleCount = 0;
     let bowCount = 0;
     let torchCount = 0;
     let bucketCount = 0;
@@ -686,6 +846,8 @@ export class LivingEntities3D {
       animPhase: number;
       swing: number;
       scale: number;
+      widthScale?: number;
+      isFemale?: boolean;
       bodyColor: number;
       skinColor: number;
       hatColor: number;
@@ -765,14 +927,22 @@ export class LivingEntities3D {
       const torsoYaw = yaw + Math.cos(opts.animPhase) * 0.07 * moveWeight;
 
       const idx = humanCount++;
+      const wScale = opts.widthScale ?? 1.0;
 
-      // Torso (voxel tunic + belt)
+      // Distinct Male vs Female Voxel Torso (flared dress skirt for women, belted tunic for men!)
       DUMMY.position.set(px, pelvisY + 0.18 * s, pz);
       DUMMY.rotation.set(torsoPitch, torsoYaw, torsoRoll, 'YXZ');
-      DUMMY.scale.setScalar(s);
+      DUMMY.scale.set(s * wScale, s, s * wScale);
       DUMMY.updateMatrix();
-      this.torsoMesh.setMatrixAt(idx, DUMMY.matrix);
-      this.torsoMesh.setColorAt(idx, COL.setHex(opts.bodyColor));
+      if (opts.isFemale && femaleTorsoCount < 96) {
+        const fi = femaleTorsoCount++;
+        this.femaleTorsoMesh.setMatrixAt(fi, DUMMY.matrix);
+        this.femaleTorsoMesh.setColorAt(fi, COL.setHex(opts.bodyColor));
+      } else if (maleTorsoCount < 96) {
+        const mi = maleTorsoCount++;
+        this.torsoMesh.setMatrixAt(mi, DUMMY.matrix);
+        this.torsoMesh.setColorAt(mi, COL.setHex(opts.bodyColor));
+      }
 
       // Head Look-At & Eating/Talking IK!
       const headLookYaw =
@@ -795,13 +965,20 @@ export class LivingEntities3D {
       this.headMesh.setMatrixAt(idx, DUMMY.matrix);
       this.headMesh.setColorAt(idx, COL.setHex(opts.skinColor));
 
-      // Voxel Hair / Helmet / Golden Crown locked to Head Look-At transform
+      // Distinct Female Long Hair/Bun vs Male Hair/Helmet/Golden Crown locked to Head Look-At transform
       DUMMY.position.set(px + sinY * torsoPitch * 0.22 * s, pelvisY + 0.62 * s, pz + cosY * torsoPitch * 0.22 * s);
       DUMMY.rotation.set(headLookPitch, headLookYaw, 0, 'YXZ');
       DUMMY.scale.set(s * (opts.isChosen ? 1.12 : 1.0), s * (opts.isChosen ? 0.85 : 1.0), s * (opts.isChosen ? 1.12 : 1.0));
       DUMMY.updateMatrix();
-      this.hatMesh.setMatrixAt(idx, DUMMY.matrix);
-      this.hatMesh.setColorAt(idx, COL.setHex(opts.isChosen ? 0xf7cf4c : opts.hatColor));
+      if (opts.isFemale && !opts.isChosen && femaleHairCount < 96) {
+        const hi = femaleHairCount++;
+        this.femaleHairMesh.setMatrixAt(hi, DUMMY.matrix);
+        this.femaleHairMesh.setColorAt(hi, COL.setHex(opts.hatColor));
+      } else if (maleHatCount < 96) {
+        const hi = maleHatCount++;
+        this.hatMesh.setMatrixAt(hi, DUMMY.matrix);
+        this.hatMesh.setColorAt(hi, COL.setHex(opts.isChosen ? 0xf7cf4c : opts.hatColor));
+      }
 
       // 2. ANALYTIC 2-BONE LEG IK (True 90-degree Seated Bench IK or Ground-Slope Planting!)
       const bootColor = 0x2a211b;
@@ -853,6 +1030,8 @@ export class LivingEntities3D {
         opts.heldItem === HeldItemKind.Food ||
         opts.heldItem === HeldItemKind.Pelts;
       const isBow = opts.heldItem === HeldItemKind.Bow;
+      const isPistol = opts.heldItem === HeldItemKind.Pistol;
+      const isRifle = opts.heldItem === HeldItemKind.Rifle;
 
       // Left hand target
       let leftHandZ = -Math.sin(opts.animPhase) * 0.18 * s * moveWeight;
@@ -1017,6 +1196,18 @@ export class LivingEntities3D {
         DUMMY.scale.setScalar(s);
         DUMMY.updateMatrix();
         this.bowItemMesh.setMatrixAt(bowCount++, DUMMY.matrix);
+      } else if (isPistol && pistolCount < 32) {
+        DUMMY.position.set(resolvedRightHandX, resolvedRightHandY + 0.06 * s, resolvedRightHandZ);
+        DUMMY.rotation.set(0, yaw, 0, 'YXZ');
+        DUMMY.scale.setScalar(s);
+        DUMMY.updateMatrix();
+        this.pistolItemMesh.setMatrixAt(pistolCount++, DUMMY.matrix);
+      } else if (isRifle && rifleCount < 32) {
+        DUMMY.position.set(resolvedRightHandX, resolvedRightHandY + 0.08 * s, resolvedRightHandZ);
+        DUMMY.rotation.set(-0.08, yaw, 0, 'YXZ');
+        DUMMY.scale.setScalar(s);
+        DUMMY.updateMatrix();
+        this.rifleItemMesh.setMatrixAt(rifleCount++, DUMMY.matrix);
       } else if ((isCarryingCargo || isEatFast || isEatSlow) && carryCount < 96) {
         const ci = carryCount++;
         const itemColor =
@@ -1124,10 +1315,27 @@ export class LivingEntities3D {
       }
     };
 
-    // 1. Citizens (including the 2 Founding Pioneer Couples! Citizens sleeping indoors stay cozily inside their house)
+    // 1. Citizens (Distinct Male/Female Skins, Individual Skin/Hair Genes, Body Builds & Elder Silver Hair!)
     for (const c of snapshot.citizens) {
       if (c.insideHome) continue;
       const isChild = c.sexAge === SexAge.Child;
+      const isFemale = c.sexAge === SexAge.Woman;
+      const isElder = c.ageYears >= 64;
+      const gene = c.skinGene || (c.id * 2654435761) >>> 0;
+      const [buildW, buildH] = isChild ? [0.92, 0.72] : (BODY_BUILD_SCALES[c.bodyBuild] ?? [1.0, 1.0]);
+      const skinHex = SKIN_TONES[gene % SKIN_TONES.length] ?? 0xe8c4a4;
+      const hairHex = isElder
+        ? 0xdce0e6
+        : isFemale
+          ? (HAIR_TONES[(gene >>> 4) % HAIR_TONES.length] ?? 0x4b2f1c)
+          : c.role === RoleId.Guardia || c.role === RoleId.Alcalde
+            ? (ROLE_HAT_COLORS[c.role] ?? 0x5c422c)
+            : (HAIR_TONES[(gene >>> 4) % HAIR_TONES.length] ?? 0x4b2f1c);
+      const roleBase = c.isChosen
+        ? 0xd9a83c
+        : isFemale
+          ? (FEMALE_DRESS_ACCENTS[(gene >>> 12) % FEMALE_DRESS_ACCENTS.length] ?? (ROLE_COLORS[c.role] ?? 0x995566))
+          : (ROLE_COLORS[c.role] ?? 0x667788);
       pushVoxelHumanoidIK({
         key: `c:${c.id}`,
         x: c.x,
@@ -1135,11 +1343,13 @@ export class LivingEntities3D {
         facing: c.facing,
         animPhase: c.animPhase,
         swing: c.actionSwing,
-        scale: isChild ? 0.72 : 1.0,
-        bodyColor: c.isChosen ? 0xd9a83c : (ROLE_COLORS[c.role] ?? 0x667788),
-        skinColor: c.id % 2 === 0 ? 0xe8c4a4 : 0xd4a681,
-        hatColor: ROLE_HAT_COLORS[c.role] ?? 0x4f3a26,
-        legColor: 0x3b3129,
+        scale: buildH,
+        widthScale: buildW,
+        isFemale,
+        bodyColor: roleBase,
+        skinColor: skinHex,
+        hatColor: hairHex,
+        legColor: isFemale ? 0x4d3a2f : 0x3b3129,
         heldItem: c.heldItem,
         hasTorch: c.hasTorch,
         isChosen: c.isChosen,
@@ -1214,6 +1424,34 @@ export class LivingEntities3D {
         this.dogMesh.setMatrixAt(dogCount++, DUMMY.matrix);
       } else if (p.species === PetSpecies.Cat && catCount < 16) {
         this.catMesh.setMatrixAt(catCount++, DUMMY.matrix);
+      }
+    }
+
+    // 4b. Pure-Voxel Barnyard Livestock (Hens, Roosters, Cows, Sheep & Pigs!)
+    let henCount = 0;
+    let roosterCount = 0;
+    let cowCount = 0;
+    let sheepCount = 0;
+    let pigCount = 0;
+    for (const l of snapshot.livestock) {
+      const pose = this.resolvePose(`l:${l.id}`, l.x, l.y, l.facing, dtSec);
+      const gy = walkHeightSampler(pose.x, pose.z);
+      const bounce = Math.abs(Math.sin(l.animPhase)) * (l.species <= LivestockSpecies.Rooster ? 0.045 : 0.03);
+      const pitch = slopePitch(pose.x, pose.z, pose.yaw, 0.25);
+      DUMMY.position.set(pose.x, gy + bounce, pose.z);
+      DUMMY.rotation.set(pitch, pose.yaw, 0, 'YXZ');
+      DUMMY.scale.setScalar(1);
+      DUMMY.updateMatrix();
+      if (l.species === LivestockSpecies.Hen && henCount < MAX_LIVESTOCK) {
+        this.henMesh.setMatrixAt(henCount++, DUMMY.matrix);
+      } else if (l.species === LivestockSpecies.Rooster && roosterCount < 16) {
+        this.roosterMesh.setMatrixAt(roosterCount++, DUMMY.matrix);
+      } else if (l.species === LivestockSpecies.Cow && cowCount < 16) {
+        this.cowMesh.setMatrixAt(cowCount++, DUMMY.matrix);
+      } else if (l.species === LivestockSpecies.Sheep && sheepCount < 16) {
+        this.sheepMesh.setMatrixAt(sheepCount++, DUMMY.matrix);
+      } else if (l.species === LivestockSpecies.Pig && pigCount < 16) {
+        this.pigMesh.setMatrixAt(pigCount++, DUMMY.matrix);
       }
     }
 
@@ -1514,6 +1752,32 @@ export class LivingEntities3D {
       }
     }
 
+    // 8b. Active Dynamic 3D World Fires (Lava ignition / wildfire — doused by Rain, Wells & Villagers!)
+    for (let i = 0; i < snapshot.fires.length; i++) {
+      const fire = snapshot.fires[i]!;
+      const gy = walkHeightSampler(fire.x, fire.y);
+      const fScale = 0.72 + fire.intensity * 0.78;
+      pushFire(fire.x, gy + 0.14, fire.y, fScale, i * 3.7, gy);
+      if (dynamicLightsOut.length < 6) {
+        dynamicLightsOut.push({
+          x: fire.x,
+          y: gy + 0.9,
+          z: fire.y,
+          color: 0xff6e24,
+          intensity: 2.6 * fire.intensity,
+          distance: 10.5,
+        });
+      }
+      if (smokeCount < 64) {
+        const sp = (elapsedSec * 0.55 + i * 0.29) % 1;
+        DUMMY.position.set(fire.x + Math.sin(sp * 6 + i) * 0.16, gy + 0.45 + sp * 1.65, fire.y);
+        DUMMY.rotation.set(0, sp * 2.5, 0);
+        DUMMY.scale.setScalar(0.55 + sp * 1.05);
+        DUMMY.updateMatrix();
+        this.smokeMesh.setMatrixAt(smokeCount++, DUMMY.matrix);
+      }
+    }
+
     // 9. Dusk & Night Floating Meadow Fireflies
     if (nightFactor > 0.25) {
       for (let f = 0; f < 14 && emberCount < 128; f++) {
@@ -1530,19 +1794,25 @@ export class LivingEntities3D {
       }
     }
 
-    // 10. Flying Voxel Arrows under Ballistic Gravity
+    // 10. Flying Voxel Arrows & High-Speed Golden Pistol/Rifle Bullets!
     let arrowCount = 0;
+    let bulletCount = 0;
     for (const proj of snapshot.projectiles) {
-      if (arrowCount >= 32) break;
       const gy = walkHeightSampler(proj.x, proj.y);
       const yaw = Math.atan2(proj.vx, proj.vy);
       const horizSpeed = Math.max(0.1, Math.hypot(proj.vx, proj.vy));
       const pitch = -Math.atan2(proj.vz, horizSpeed);
       DUMMY.position.set(proj.x, gy + Math.max(0.08, proj.z), proj.y);
       DUMMY.rotation.set(pitch, yaw, 0, 'YXZ');
-      DUMMY.scale.setScalar(1.15);
-      DUMMY.updateMatrix();
-      this.arrowMesh.setMatrixAt(arrowCount++, DUMMY.matrix);
+      if (proj.kind === 2 && bulletCount < 32) {
+        DUMMY.scale.setScalar(1.0);
+        DUMMY.updateMatrix();
+        this.bulletMesh.setMatrixAt(bulletCount++, DUMMY.matrix);
+      } else if (arrowCount < 32) {
+        DUMMY.scale.setScalar(1.15);
+        DUMMY.updateMatrix();
+        this.arrowMesh.setMatrixAt(arrowCount++, DUMMY.matrix);
+      }
     }
 
     // 11. Divine Power Shockwaves
@@ -1654,6 +1924,15 @@ export class LivingEntities3D {
           sScale = 0.85;
           found = true;
         }
+      } else if (selection.kind === 'livestock') {
+        const it = snapshot.livestock.find((l) => l.id === selection.id);
+        if (it) {
+          const p = this.prevPos.get(`l:${it.id}`);
+          sx = p ? p.x : it.x;
+          sz = p ? p.z : it.y;
+          sScale = 0.95;
+          found = true;
+        }
       } else if (selection.kind === 'wildlife') {
         const it = snapshot.wildlife.find((w) => w.id === selection.id);
         if (it) {
@@ -1685,13 +1964,17 @@ export class LivingEntities3D {
       }
     };
 
-    commit(this.torsoMesh, humanCount, true);
+    commit(this.torsoMesh, maleTorsoCount, true);
+    commit(this.femaleTorsoMesh, femaleTorsoCount, true);
     commit(this.headMesh, humanCount, true);
-    commit(this.hatMesh, humanCount, true);
+    commit(this.hatMesh, maleHatCount, true);
+    commit(this.femaleHairMesh, femaleHairCount, true);
     commit(this.upperLimbMesh, upperLimbCount, true);
     commit(this.lowerLimbMesh, lowerLimbCount, true);
     commit(this.carryItemMesh, carryCount, true);
     commit(this.toolWeaponMesh, toolCount, true);
+    commit(this.pistolItemMesh, pistolCount, false);
+    commit(this.rifleItemMesh, rifleCount, false);
     commit(this.bowItemMesh, bowCount, false);
     commit(this.torchItemMesh, torchCount, false);
     commit(this.waterBucketMesh, bucketCount, false);
@@ -1701,6 +1984,11 @@ export class LivingEntities3D {
 
     commit(this.dogMesh, dogCount, false);
     commit(this.catMesh, catCount, false);
+    commit(this.henMesh, henCount, false);
+    commit(this.roosterMesh, roosterCount, false);
+    commit(this.cowMesh, cowCount, false);
+    commit(this.sheepMesh, sheepCount, false);
+    commit(this.pigMesh, pigCount, false);
     commit(this.deerMesh, deerCount, false);
     commit(this.boarMesh, boarCount, false);
     commit(this.wolfMesh, wolfCount, false);
@@ -1722,6 +2010,7 @@ export class LivingEntities3D {
     commit(this.emberMesh, emberCount, false);
     commit(this.smokeMesh, smokeCount, false);
     commit(this.arrowMesh, arrowCount, false);
+    commit(this.bulletMesh, bulletCount, false);
     commit(this.haloMesh, haloCount, true);
     commit(this.shockMesh, shockCount, true);
   }

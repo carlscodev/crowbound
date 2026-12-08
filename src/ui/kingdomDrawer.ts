@@ -9,6 +9,7 @@ import {
   TOWN_PLAN_LABELS,
   TownPlanId,
 } from '../core/constants.ts';
+import type { VoiceEngineMode } from '../art/simlishVoice.ts';
 import type { LlmConfig, WorldSnapshot } from '../core/types.ts';
 
 type DrawerTab = 'cronica' | 'mercado' | 'fe' | 'edictos' | 'ajustes';
@@ -24,6 +25,13 @@ export interface KingdomDrawerCallbacks {
   onTriggerRaid: () => void;
   onSaveNow: () => Promise<string>;
   onLoadNow: () => Promise<string>;
+  onCloudUpload: (syncCode: string) => Promise<string>;
+  onCloudDownload: (syncCode: string) => Promise<string>;
+  onExportJson: () => Promise<string>;
+  onImportJson: (rawJson: string) => Promise<string>;
+  getWorldSyncCode: () => string;
+  onUpdateVoiceConfig: (mode: VoiceEngineMode, elevenKey: string) => void;
+  getVoiceConfig: () => { mode: VoiceEngineMode; elevenKey: string };
   onResetWorld: () => void;
   onToggleAudio: () => boolean;
   onUpdateLlmConfig: (config: LlmConfig) => Promise<void>;
@@ -372,16 +380,49 @@ export class KingdomDrawer {
     const cfg = this.callbacks.getLlmConfig();
     const muted = this.callbacks.isAudioMuted();
     const aiSource = this.callbacks.getLlmSource();
+    const syncCode = this.callbacks.getWorldSyncCode();
+    const voiceCfg = this.callbacks.getVoiceConfig();
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
 
     this.bodyEl.innerHTML = `
-      <div class="section-kicker">Partida y sonido</div>
+      <div class="section-kicker">Partida local y modo sin internet (PWA)</div>
       <div class="edict-grid">
-        <button type="button" class="action-btn is-primary" data-act="save">Guardar ahora</button>
-        <button type="button" class="action-btn" data-act="load">Cargar partida</button>
+        <button type="button" class="action-btn is-primary" data-act="save">Guardar local</button>
+        <button type="button" class="action-btn" data-act="load">Cargar local</button>
         <button type="button" class="action-btn" data-act="audio">${muted ? 'Activar sonido' : 'Silenciar'}</button>
         <button type="button" class="action-btn" data-act="reset">Nueva villa</button>
       </div>
       <div class="status-banner" data-k="status">${escapeHtml(this.statusMessage)}</div>
+
+      <div class="setting-row-inline">
+        <span class="section-kicker">Nube Supabase (PC ↔ Teléfono)</span>
+        <span class="tag ${isOnline ? 'tag-positive' : 'tag-caution'}">${isOnline ? 'En línea' : 'Offline listo'}</span>
+      </div>
+      <div class="setting-row">
+        <label class="res-cell-name" for="sync-code">Código de tu Mundo (usa el mismo en PC y móvil)</label>
+        <input id="sync-code" class="text-input mono-num" type="text" maxlength="12" value="${escapeHtml(syncCode)}" placeholder="Ej. VC492A" />
+      </div>
+      <div class="edict-grid">
+        <button type="button" class="action-btn is-primary" data-act="cloudUp">Subir a Nube</button>
+        <button type="button" class="action-btn" data-act="cloudDown">Cargar de Nube</button>
+        <button type="button" class="action-btn" data-act="exportJson">Exportar JSON</button>
+        <button type="button" class="action-btn" data-act="importJson">Importar JSON</button>
+      </div>
+      <input type="file" id="import-json-file" accept=".json,application/json" hidden />
+
+      <div class="setting-row-inline">
+        <span class="section-kicker">Voces en Idioma Valdecuervo (Simlish / ElevenLabs)</span>
+        <span class="tag tag-accent">${voiceCfg.mode === 'elevenlabs' ? 'ElevenLabs' : 'Simlish Offline'}</span>
+      </div>
+      <div class="edict-grid">
+        <button type="button" class="edict-btn ${voiceCfg.mode === 'simlish' ? 'is-selected' : ''}" data-vmode="simlish">Simlish (Offline)</button>
+        <button type="button" class="edict-btn ${voiceCfg.mode === 'elevenlabs' ? 'is-selected' : ''}" data-vmode="elevenlabs">ElevenLabs (Voz IA)</button>
+      </div>
+      <div class="setting-row">
+        <label class="res-cell-name" for="el-key">Clave ElevenLabs (opcional, o desde Vercel Env)</label>
+        <input id="el-key" class="text-input" type="password" value="${escapeHtml(voiceCfg.elevenKey)}" placeholder="sk_... (vacío usa el servidor)" />
+      </div>
+      <button type="button" class="action-btn" data-act="saveVoice">Guardar configuración de voces</button>
 
       <div class="setting-row-inline">
         <span class="section-kicker">Orquestador IA (TokenRouter)</span>
@@ -413,6 +454,45 @@ export class KingdomDrawer {
     });
     this.bodyEl.querySelector('[data-act="load"]')?.addEventListener('click', () => {
       void this.callbacks.onLoadNow().then(setStatus);
+    });
+    this.bodyEl.querySelector('[data-act="cloudUp"]')?.addEventListener('click', () => {
+      const code = (this.bodyEl.querySelector('#sync-code') as HTMLInputElement).value.trim();
+      setStatus('Subiendo mundo a Supabase...');
+      void this.callbacks.onCloudUpload(code).then(setStatus);
+    });
+    this.bodyEl.querySelector('[data-act="cloudDown"]')?.addEventListener('click', () => {
+      const code = (this.bodyEl.querySelector('#sync-code') as HTMLInputElement).value.trim();
+      setStatus('Descargando mundo desde Supabase...');
+      void this.callbacks.onCloudDownload(code).then(setStatus);
+    });
+    this.bodyEl.querySelector('[data-act="exportJson"]')?.addEventListener('click', () => {
+      void this.callbacks.onExportJson().then(setStatus);
+    });
+    const fileInput = this.bodyEl.querySelector('#import-json-file') as HTMLInputElement | null;
+    this.bodyEl.querySelector('[data-act="importJson"]')?.addEventListener('click', () => {
+      fileInput?.click();
+    });
+    fileInput?.addEventListener('change', () => {
+      const f = fileInput.files?.[0];
+      if (!f) return;
+      void f.text().then((raw) => this.callbacks.onImportJson(raw)).then(setStatus);
+    });
+    let selectedVoiceMode: VoiceEngineMode = voiceCfg.mode;
+    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-vmode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedVoiceMode = btn.dataset.vmode === 'elevenlabs' ? 'elevenlabs' : 'simlish';
+        this.bodyEl.querySelectorAll('[data-vmode]').forEach((el) => el.classList.remove('is-selected'));
+        btn.classList.add('is-selected');
+      });
+    });
+    this.bodyEl.querySelector('[data-act="saveVoice"]')?.addEventListener('click', () => {
+      const key = (this.bodyEl.querySelector('#el-key') as HTMLInputElement).value.trim();
+      this.callbacks.onUpdateVoiceConfig(selectedVoiceMode, key);
+      setStatus(
+        selectedVoiceMode === 'elevenlabs'
+          ? 'Voces ElevenLabs activadas (con respaldo Simlish offline).'
+          : 'Voces Simlish offline activadas.',
+      );
     });
     this.bodyEl.querySelector('[data-act="audio"]')?.addEventListener('click', () => {
       const nowMuted = this.callbacks.onToggleAudio();

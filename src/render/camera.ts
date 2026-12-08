@@ -35,7 +35,7 @@ export class DioramaCamera {
   pitch = DEFAULT_PITCH;
 
   readonly minDistance = 10.5;
-  readonly maxDistance = 48;
+  readonly maxDistance = 220;
   readonly minPitch = 0.44;
   readonly maxPitch = 1.18;
 
@@ -76,7 +76,7 @@ export class DioramaCamera {
       typeof window !== 'undefined' && window.innerHeight > 0
         ? window.innerWidth / window.innerHeight
         : 16 / 9;
-    this.threeCamera = new THREE.PerspectiveCamera(34, aspect, 0.5, 220);
+    this.threeCamera = new THREE.PerspectiveCamera(34, aspect, 0.5, 950);
 
     if (typeof window !== 'undefined' && window.innerWidth < 520) {
       this.distance = 28.5;
@@ -168,9 +168,11 @@ export class DioramaCamera {
         return;
       }
       if (this.dragMoved) {
-        if (this.orbitMode || e.shiftKey) {
+        if (this.orbitMode || e.shiftKey || this.distance > 96) {
           this.yaw -= dx * 0.0065;
-          this.pitch = Math.max(this.minPitch, Math.min(this.maxPitch, this.pitch + dy * 0.005));
+          const minP = this.distance > 96 ? -0.95 : this.minPitch;
+          const maxP = this.distance > 96 ? 1.25 : this.maxPitch;
+          this.pitch = Math.max(minP, Math.min(maxP, this.pitch + dy * 0.005));
         } else {
           // Ground-plane pan aligned with camera yaw
           const panScale = this.distance * 0.00145;
@@ -258,8 +260,11 @@ export class DioramaCamera {
     e.preventDefault();
     this.onInteractCallback();
     this.recenterTarget = null;
-    const factor = e.deltaY < 0 ? 0.91 : 1.09;
+    const factor = e.deltaY < 0 ? 0.87 : 1.15;
     this.distance = Math.max(this.minDistance, Math.min(this.maxDistance, this.distance * factor));
+    if (this.distance < 85 && this.pitch < this.minPitch) {
+      this.pitch = this.minPitch;
+    }
   };
 
   private lastAspect = 0;
@@ -277,6 +282,42 @@ export class DioramaCamera {
     this.recenterTarget = null;
     this.yaw += deltaYaw;
     this.pitch = Math.max(this.minPitch, Math.min(this.maxPitch, this.pitch + deltaPitch));
+  }
+
+  /** Normalized 0..1 altitude blend into JordGlob orbital space view. */
+  getSpaceBlend(): number {
+    if (this.distance <= 52) return 0;
+    if (this.distance >= 84) return 1;
+    const t = (this.distance - 52) / (84 - 52);
+    return t * t * (3 - 2 * t);
+  }
+
+  isInSpace(): boolean {
+    return this.distance >= 74;
+  }
+
+  toggleSpaceOrbit(wx?: number, wy?: number): boolean {
+    this.vx = 0;
+    this.vz = 0;
+    if (this.distance >= 90) {
+      const groundDist = typeof window !== 'undefined' && window.innerWidth < 520 ? 28.5 : 24;
+      this.recenterTarget = {
+        x: wx ?? this.targetX,
+        z: wy ?? this.targetZ,
+        distance: groundDist,
+        yaw: DEFAULT_YAW,
+        pitch: DEFAULT_PITCH,
+      };
+      return false;
+    }
+    this.recenterTarget = {
+      x: wx ?? this.targetX,
+      z: wy ?? this.targetZ,
+      distance: 168,
+      yaw: this.yaw + 0.35,
+      pitch: 0.42,
+    };
+    return true;
   }
 
   recenterOn(wx: number, wy: number, targetDistance?: number): void {
@@ -385,13 +426,15 @@ export class DioramaCamera {
   }
 
   syncCameraTransform(): void {
+    const spaceBlend = this.getSpaceBlend();
+    const lookY = 0.25 * (1 - spaceBlend) - 36 * spaceBlend;
     const horiz = Math.cos(this.pitch) * this.distance;
-    const camY = Math.sin(this.pitch) * this.distance;
+    const camY = lookY + Math.sin(this.pitch) * this.distance;
     const camX = this.targetX + Math.sin(this.yaw) * horiz;
     const camZ = this.targetZ + Math.cos(this.yaw) * horiz;
 
     this.threeCamera.position.set(camX, camY, camZ);
-    this.threeCamera.lookAt(this.targetX, 0.25, this.targetZ);
+    this.threeCamera.lookAt(this.targetX, lookY, this.targetZ);
     this.threeCamera.updateMatrixWorld();
   }
 }

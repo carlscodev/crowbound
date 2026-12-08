@@ -8,9 +8,11 @@ import type { DioramaCamera } from './camera.ts';
 import { LivingEntities3D } from './entities3d.ts';
 import {
   createProceduralGrainTexture,
+  syncFloorEdits,
   syncTerrainEdits,
 } from './geometryKit.ts';
 import { GrassField3D } from './grass3d.ts';
+import { PlanetGlobe3D } from './planetGlobe3d.ts';
 import { TerrainSystem3D } from './terrain3d.ts';
 import { type WaterShader3DHandle, createWaterShader3D } from './waterShader.ts';
 import { WeatherAndPreview3D, type WallPreviewCell } from './weather3d.ts';
@@ -30,6 +32,7 @@ const C_FLASH_SUN = new THREE.Color(0xeef6ff);
 const C_WHITE = new THREE.Color(0xffffff);
 const C_SUN_ORB_GOLD = new THREE.Color(0xffe9a0);
 const C_SUN_ORB_CORAL = new THREE.Color(0xff7d42);
+const C_DEEP_SPACE = new THREE.Color(0x030712);
 
 /**
  * High-Performance 60 FPS 3D WebGL2 Diorama Renderer:
@@ -57,6 +60,7 @@ export class WorldRenderer {
   private architecture!: WorldArchitecture3D;
   private entities!: LivingEntities3D;
   private weatherFx!: WeatherAndPreview3D;
+  private planetGlobe!: PlanetGlobe3D;
 
   private balloonEl!: HTMLDivElement;
   private lastBalloonText = '';
@@ -178,6 +182,10 @@ export class WorldRenderer {
     this.weatherFx = new WeatherAndPreview3D(this.isMobile);
     this.scene.add(this.weatherFx.group);
 
+    this.planetGlobe = new PlanetGlobe3D(149207);
+    this.scene.add(this.planetGlobe.group);
+    this.scene.add(this.planetGlobe.starfield);
+
     this.balloonEl = document.createElement('div');
     this.balloonEl.className = 'world-speech-balloon';
     this.balloonEl.hidden = true;
@@ -223,6 +231,13 @@ export class WorldRenderer {
     }
 
     syncTerrainEdits(snapshot.terrainEdits);
+    syncFloorEdits(snapshot.floorEdits);
+
+    const spaceBlend = camera.getSpaceBlend();
+    const inPureSpace = camera.distance >= 70;
+    const showGrass = camera.distance < 42;
+    const showEntities = camera.distance < 58;
+    const showLocalWorld = !inPureSpace;
 
     const lighting = computeDayLighting(snapshot.dayTime, snapshot.season);
     const nf = lighting.nightFactor;
@@ -261,18 +276,21 @@ export class WorldRenderer {
     if (flash > 0.05) {
       this.skyColorObj.lerp(C_FLASH_SKY, flash * 0.55);
     }
+    if (spaceBlend > 0.01) {
+      this.skyColorObj.lerp(C_DEEP_SPACE, Math.min(1, spaceBlend * 1.15));
+    }
 
     this.scene.background = this.skyColorObj;
     this.fog.color.copy(this.skyColorObj);
-    this.fog.density = 0.0085 + nf * 0.0038 + wInt * 0.0082;
+    this.fog.density = (0.0085 + nf * 0.0038 + wInt * 0.0082) * Math.max(0, 1 - spaceBlend * 1.25);
 
     this.sunDirVec.set(lighting.sunDir[0], Math.max(0.22, lighting.sunDir[2]), -lighting.sunDir[1]).normalize();
     this.sunColorObj.setRGB(lighting.sunColor[0], lighting.sunColor[1], lighting.sunColor[2]);
     this.ambColorObj.setRGB(lighting.ambientColor[0], lighting.ambientColor[1], lighting.ambientColor[2]);
 
-    // Position visible voxel Sun & Moon orbs along the sky dome arc
+    // Position visible voxel Sun & Moon orbs along the sky dome arc (hidden in orbital space view)
     const isDayArc = t >= 0.19 && t <= 0.83;
-    this.sunOrbMesh.visible = isDayArc && wInt < 0.78;
+    this.sunOrbMesh.visible = isDayArc && wInt < 0.78 && !inPureSpace;
     if (this.sunOrbMesh.visible) {
       this.sunOrbMesh.position.set(
         camera.targetX + this.sunDirVec.x * 58,
@@ -282,7 +300,7 @@ export class WorldRenderer {
       this.sunOrbMesh.rotation.set(elapsedSec * 0.12, elapsedSec * 0.2, 0);
       this.sunOrbMat.color.copy(C_SUN_ORB_GOLD).lerp(C_SUN_ORB_CORAL, twilightStrength * 0.85);
     }
-    this.moonOrbMesh.visible = !isDayArc && wInt < 0.78;
+    this.moonOrbMesh.visible = !isDayArc && wInt < 0.78 && !inPureSpace;
     if (this.moonOrbMesh.visible) {
       this.moonOrbMesh.position.set(
         camera.targetX + this.sunDirVec.x * 56,
@@ -312,95 +330,128 @@ export class WorldRenderer {
     this.hemiLight.groundColor.setHex(nf > 0.5 ? 0x2e4054 : 0x465c38);
     this.hemiLight.intensity = Math.max(0.76, (1.06 - nf * 0.24) * (1 - wInt * 0.18)) + flash * 0.7;
 
-    // 1. Update sculpted 3D terrain, water channel & swaying green grass field (using O(1) height lookup!)
+    // Update JordGlob 3D Earth-like Planet Sphere + Cloud Layer + Atmosphere + Deep-Space Starfield!
+    this.planetGlobe.update(snapshot.seed, camera.targetX, camera.targetZ, spaceBlend, elapsedSec, nf);
+
+    // Progressive Layered LOD: outer space disables ALL flat local terrain/entities/shadows (~5 draw calls = 60 FPS!)
+    this.terrain.terrainMesh.visible = showLocalWorld;
+    this.grass.mesh.visible = showLocalWorld && showGrass;
+    this.architecture.group.visible = showLocalWorld;
+    this.entities.group.visible = showLocalWorld && showEntities;
+    this.weatherFx.group.visible = showLocalWorld;
+
+    let terrainChanged = false;
+    let bldChanged = false;
+    let propsChanged = false;
     const seed = snapshot.seed;
-    const terrainChanged = this.terrain.update(camera.targetX, camera.targetZ, snapshot);
     const fastH = (wx: number, wz: number): number => this.terrain.sampleFastHeight(seed, wx, wz);
     const fastWalkH = (wx: number, wz: number): number => this.terrain.sampleFastWalkHeight(seed, wx, wz);
 
-    this.grass.update(camera.targetX, camera.targetZ, snapshot, elapsedSec, fastH);
+    if (showLocalWorld) {
+      // 1. Update sculpted 3D terrain, water channel & swaying green grass field (using O(1) height lookup!)
+      terrainChanged = this.terrain.update(camera.targetX, camera.targetZ, snapshot);
+      this.terrain.waterMesh.visible = (this.terrain.waterMesh.geometry.index?.count ?? 0) > 0;
 
-    // 2. Pack real-time physical water contact ripples for the 3D water shader
-    const rippleCount = Math.min(MAX_WATER_RIPPLES, snapshot.waterRipples.length);
-    for (let i = 0; i < rippleCount; i++) {
-      const rp = snapshot.waterRipples[i]!;
-      const o = i * 4;
-      this.ripplesScratch[o] = rp.x;
-      this.ripplesScratch[o + 1] = rp.y;
-      this.ripplesScratch[o + 2] = Math.max(0, (snapshot.tick - rp.tick) / SIM_HZ);
-      this.ripplesScratch[o + 3] = rp.strength;
-    }
-    this.waterShader.update(
-      elapsedSec,
-      this.sunDirVec,
-      this.sunColorObj,
-      this.ambColorObj,
-      this.skyColorObj,
-      nf,
-      this.ripplesScratch,
-      rippleCount,
-    );
-
-    // 3. Update 3D connected walls, growing houses, medieval lanterns & GPU-wind forests
-    const bounds = camera.getVisibleWorldBounds(this.screenWidth, this.screenHeight);
-    const bldChanged = this.architecture.updateBuildings(snapshot, lighting.lanternStrength, elapsedSec, fastH);
-    const propsChanged = this.architecture.updateNatureProps(
-      this.visualChunks,
-      snapshot,
-      bounds.minWx,
-      bounds.maxWx,
-      bounds.minWy,
-      bounds.maxWy,
-      elapsedSec,
-      fastH,
-    );
-
-    // 4. Update 60 FPS interpolated 3D citizens, raiders, animals, carriages, items, arrows & fire halos
-    this.dynamicLightsScratch.length = 0;
-    this.entities.update(
-      snapshot,
-      selection,
-      elapsedSec,
-      dtSec,
-      nf,
-      camera.yaw,
-      camera.pitch,
-      this.dynamicLightsScratch,
-      fastH,
-      fastWalkH,
-    );
-
-    const fireBoost = 0.78 + nf * 1.65 + wInt * 0.28;
-    const flick = 0.94 + Math.sin(elapsedSec * 12.5) * 0.06;
-    for (let i = 0; i < this.pointLights.length; i++) {
-      const pl = this.pointLights[i]!;
-      const src = this.dynamicLightsScratch[i];
-      if (src) {
-        pl.position.set(src.x, src.y, src.z);
-        pl.color.setHex(src.color);
-        pl.intensity = src.intensity * fireBoost * flick;
-        pl.distance = src.distance;
-      } else {
-        pl.intensity = 0;
+      if (showGrass) {
+        this.grass.update(camera.targetX, camera.targetZ, snapshot, elapsedSec, fastH);
       }
-    }
 
-    // 5. Update 3D clouds, gravity-driven slanted rain, single cursor ring & dragged wall geometry ghost preview
-    this.weatherFx.update(
-      camera.targetX,
-      camera.targetZ,
-      snapshot,
-      nf,
-      elapsedSec,
-      activeTool,
-      hoverWorld,
-      fastH,
-      wallPreviewCells,
-    );
+      // 2. Pack real-time physical water contact ripples for the 3D water shader
+      const rippleCount = Math.min(MAX_WATER_RIPPLES, snapshot.waterRipples.length);
+      for (let i = 0; i < rippleCount; i++) {
+        const rp = snapshot.waterRipples[i]!;
+        const o = i * 4;
+        this.ripplesScratch[o] = rp.x;
+        this.ripplesScratch[o + 1] = rp.y;
+        this.ripplesScratch[o + 2] = Math.max(0, (snapshot.tick - rp.tick) / SIM_HZ);
+        this.ripplesScratch[o + 3] = rp.strength;
+      }
+      this.waterShader.update(
+        elapsedSec,
+        this.sunDirVec,
+        this.sunColorObj,
+        this.ambColorObj,
+        this.skyColorObj,
+        nf,
+        this.ripplesScratch,
+        rippleCount,
+      );
 
-    // 6. Refresh 3D shadow map on geometry edits or cleanly at smooth cadence for moving entities
-    if (terrainChanged || bldChanged || propsChanged || this.frameCounter % 18 === 0) {
-      this.renderer.shadowMap.needsUpdate = true;
+      // 3. Update 3D connected walls, growing houses, medieval lanterns & GPU-wind forests
+      // Strictly clamp nature props inside the 52x52 rendered terrain mesh so zero rocks/trees ever float past edges!
+      const bounds = camera.getVisibleWorldBounds(this.screenWidth, this.screenHeight);
+      const terrainSnapX = Math.round(camera.targetX / 6) * 6;
+      const terrainSnapZ = Math.round(camera.targetZ / 6) * 6;
+      const clampMinX = Math.max(bounds.minWx, terrainSnapX - 24);
+      const clampMaxX = Math.min(bounds.maxWx, terrainSnapX + 24);
+      const clampMinZ = Math.max(bounds.minWy, terrainSnapZ - 24);
+      const clampMaxZ = Math.min(bounds.maxWy, terrainSnapZ + 24);
+      bldChanged = this.architecture.updateBuildings(snapshot, lighting.lanternStrength, elapsedSec, fastH);
+      propsChanged = this.architecture.updateNatureProps(
+        this.visualChunks,
+        snapshot,
+        clampMinX,
+        clampMaxX,
+        clampMinZ,
+        clampMaxZ,
+        elapsedSec,
+        fastH,
+      );
+
+      // 4. Update 60 FPS interpolated 3D citizens, raiders, animals, carriages, items, arrows & fire halos
+      this.dynamicLightsScratch.length = 0;
+      if (showEntities) {
+        this.entities.update(
+          snapshot,
+          selection,
+          elapsedSec,
+          dtSec,
+          nf,
+          camera.yaw,
+          camera.pitch,
+          this.dynamicLightsScratch,
+          fastH,
+          fastWalkH,
+        );
+      }
+
+      const fireBoost = 0.78 + nf * 1.65 + wInt * 0.28;
+      const flick = 0.94 + Math.sin(elapsedSec * 12.5) * 0.06;
+      for (let i = 0; i < this.pointLights.length; i++) {
+        const pl = this.pointLights[i]!;
+        const src = this.dynamicLightsScratch[i];
+        if (src) {
+          pl.position.set(src.x, src.y, src.z);
+          pl.color.setHex(src.color);
+          pl.intensity = src.intensity * fireBoost * flick;
+          pl.distance = src.distance;
+        } else {
+          pl.intensity = 0;
+        }
+      }
+
+      // 5. Update 3D clouds, gravity-driven slanted rain, single cursor ring & dragged wall geometry ghost preview
+      this.weatherFx.update(
+        camera.targetX,
+        camera.targetZ,
+        snapshot,
+        nf,
+        elapsedSec,
+        activeTool,
+        hoverWorld,
+        fastH,
+        wallPreviewCells,
+      );
+
+      // 6. Refresh 3D shadow map on geometry edits or cleanly at smooth cadence for moving entities
+      if (terrainChanged || bldChanged || propsChanged || this.frameCounter % 18 === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    } else {
+      this.terrain.waterMesh.visible = false;
+      for (let i = 0; i < this.pointLights.length; i++) {
+        this.pointLights[i]!.intensity = 0;
+      }
     }
     this.frameCounter++;
 
@@ -408,6 +459,11 @@ export class WorldRenderer {
     this.renderer.info.reset();
     this.renderer.render(this.scene, camera.threeCamera);
     this.lastDrawCalls = this.renderer.info.render.calls;
+
+    if (!showEntities) {
+      this.balloonEl.hidden = true;
+      return;
+    }
 
     // 7. Crisp world-projected speech balloon (priority: live 2-citizen AI conversation -> ambient speaker)
     let bubbleX = 0;

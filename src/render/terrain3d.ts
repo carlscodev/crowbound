@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { FloorTileKind, RegionBiome } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
-import { fbm2D, riverSignedDistance } from '../world/noise.ts';
+import { fbm2D, isNaturalLava, isWaterfallTile, riverSignedDistance, sampleRegionBiome } from '../world/noise.ts';
 import {
   WATER_LEVEL,
+  getFloorEditsVersion,
   getTerrainEditsVersion,
+  sampleFloorEdit,
   sampleTerrainHeight,
 } from './geometryKit.ts';
 import type { WaterShader3DHandle } from './waterShader.ts';
@@ -18,6 +21,15 @@ const C_GRASS_B = new THREE.Color(0x679c49);
 const C_MEADOW = new THREE.Color(0x78ae53);
 const C_FOREST = new THREE.Color(0x3c6234);
 const C_SAND = new THREE.Color(0xcab68a);
+const C_DESERT_A = new THREE.Color(0xdec07c);
+const C_DESERT_B = new THREE.Color(0xcba35d);
+const C_MUD = new THREE.Color(0x5b4a38);
+const C_DIRT = new THREE.Color(0x7c5a3c);
+const C_STONE_FLOOR = new THREE.Color(0x888c90);
+const C_WOOD_DECK = new THREE.Color(0x9e7142);
+const C_VOLCANIC = new THREE.Color(0x363339);
+const C_LAVA_GLOW = new THREE.Color(0xff6218);
+const C_WATERFALL = new THREE.Color(0xd2f4ff);
 const C_WET_BED = new THREE.Color(0x66644c);
 const C_HIGHLAND = new THREE.Color(0x707f5a);
 const C_CLIFF = new THREE.Color(0x6c6963);
@@ -134,7 +146,8 @@ export class TerrainSystem3D {
     const snapZ = Math.round(focusZ / 6) * 6;
     const fpBucket = Math.floor(snapshot.footpaths.length / 32);
     const editVer = getTerrainEditsVersion();
-    const key = `${snapshot.seed}:${snapshot.season}:${snapX},${snapZ}:${fpBucket}:e${editVer}`;
+    const floorVer = getFloorEditsVersion();
+    const key = `${snapshot.seed}:${snapshot.season}:${snapX},${snapZ}:${fpBucket}:e${editVer}:f${floorVer}`;
     if (key === this.lastKey) return false;
     this.lastKey = key;
 
@@ -181,8 +194,41 @@ export class TerrainSystem3D {
         const moisture = fbm2D(seed ^ 0x85ebca6b, wx * 0.055 + 17, wz * 0.055 - 11, 2);
         const forestMask = fbm2D(seed ^ 0xc2b2ae35, wx * 0.072 - 9, wz * 0.072 + 23, 2);
         const patch = fbm2D(seed ^ 0x9e3779b1, wx * 0.16, wz * 0.16, 1);
+        const floorEdit = sampleFloorEdit(wx, wz);
+        const biome = sampleRegionBiome(seed, wx, wz);
 
-        if (y < WATER_LEVEL - 0.02) {
+        if (floorEdit !== FloorTileKind.None) {
+          switch (floorEdit) {
+            case FloorTileKind.WoodDeck:
+              TMP_COL.copy(C_WOOD_DECK).lerp(C_PATH, ((Math.floor(wx) + Math.floor(wz)) & 1) * 0.14);
+              break;
+            case FloorTileKind.StonePaving:
+              TMP_COL.copy(C_STONE_FLOOR).lerp(C_CLIFF, ((Math.floor(wx) + Math.floor(wz)) & 1) * 0.16);
+              break;
+            case FloorTileKind.GrassTurf:
+              TMP_COL.copy(C_MEADOW).lerp(C_GRASS_B, patch * 0.4);
+              break;
+            case FloorTileKind.DirtSoil:
+              TMP_COL.copy(C_DIRT).lerp(C_PATH, patch * 0.25);
+              break;
+            case FloorTileKind.MudPath:
+              TMP_COL.copy(C_MUD);
+              break;
+            case FloorTileKind.SandDesert:
+              TMP_COL.copy(C_DESERT_A).lerp(C_DESERT_B, patch * 0.35);
+              break;
+            case FloorTileKind.LavaChannel:
+              TMP_COL.copy(C_LAVA_GLOW);
+              break;
+            default:
+              TMP_COL.copy(C_GRASS_A);
+              break;
+          }
+        } else if (isNaturalLava(seed, wx, wz)) {
+          TMP_COL.copy(C_LAVA_GLOW);
+        } else if (isWaterfallTile(seed, wx, wz)) {
+          TMP_COL.copy(C_WATERFALL);
+        } else if (y < WATER_LEVEL - 0.02) {
           TMP_COL.copy(C_WET_BED).lerp(C_SAND, Math.max(0, 1 + (y - WATER_LEVEL) * 1.4));
         } else if (effectiveRiver < 0.95 && y < 0.35) {
           const tBank = Math.max(0, Math.min(1, effectiveRiver / 0.95));
@@ -193,6 +239,16 @@ export class TerrainSystem3D {
         } else if (y > 1.35) {
           const rockMix = Math.min(1, (y - 1.35) / 0.95);
           TMP_COL.copy(C_HIGHLAND).lerp(C_MOUNTAIN_ROCK, rockMix);
+        } else if (biome === RegionBiome.Desert) {
+          TMP_COL.copy(C_DESERT_A).lerp(C_DESERT_B, Math.max(0, Math.min(1, 0.5 + patch)));
+        } else if (biome === RegionBiome.Mudland) {
+          TMP_COL.copy(C_MUD).lerp(C_DIRT, Math.max(0, Math.min(1, 0.35 + patch * 0.4)));
+        } else if (biome === RegionBiome.StonePlateau) {
+          TMP_COL.copy(C_STONE_FLOOR).lerp(C_CLIFF, Math.max(0, Math.min(1, 0.4 + patch * 0.4)));
+        } else if (biome === RegionBiome.FertileDirt) {
+          TMP_COL.copy(C_DIRT).lerp(C_GRASS_A, 0.22);
+        } else if (biome === RegionBiome.Volcanic) {
+          TMP_COL.copy(C_VOLCANIC).lerp(C_MOUNTAIN_ROCK, 0.25);
         } else if (y > 0.72) {
           const hillMix = Math.min(1, (y - 0.72) / 0.63);
           TMP_COL.copy(C_GRASS_A).lerp(C_CLIFF, hillMix * 0.48);
@@ -256,6 +312,11 @@ export class TerrainSystem3D {
           this.riverDistGrid[i11]!,
         );
         if (minR > 0.95 && minBed > WATER_LEVEL + 0.06) continue;
+        // Skip water plane where player built a dry sandbox floor deck directly over the river!
+        const midX = startX + (gx + 0.5) * step;
+        const midZ = z0 + 0.5 * step;
+        const cellFloor = sampleFloorEdit(midX, midZ);
+        if (cellFloor !== FloorTileKind.None && cellFloor !== FloorTileKind.LavaChannel) continue;
 
         const x0 = startX + gx * step;
         const x1 = x0 + step;

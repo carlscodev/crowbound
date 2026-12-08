@@ -1,6 +1,13 @@
-import { CHUNK_SIZE, CHUNK_TILE_COUNT, PropKind, TileKind } from '../core/constants.ts';
+import { CHUNK_SIZE, CHUNK_TILE_COUNT, PropKind, RegionBiome, TileKind } from '../core/constants.ts';
 import { hashCoords } from '../core/rng.ts';
-import { fbm2D, riverSignedDistance, valueNoise2D } from './noise.ts';
+import {
+  fbm2D,
+  isNaturalLava,
+  isWaterfallTile,
+  riverSignedDistance,
+  sampleRegionBiome,
+  valueNoise2D,
+} from './noise.ts';
 
 export interface WorldChunk {
   cx: number;
@@ -93,11 +100,41 @@ export function generateChunk(seed: number, cx: number, cy: number, currentTick 
       // Flatten settlement heart and rival tribe camp zones
       const distTribe = Math.hypot(wx + 34, wy + 24);
       const flatZone = distOrigin < 11.5 || distTribe < 8.0;
+      const biome = sampleRegionBiome(seed, wx, wy);
 
-      if (!flatZone && elevNoise > 0.36 && effectiveRiver > 2.4) {
-        tiles[idx] = elevNoise > 0.49 ? TileKind.Cliff : TileKind.Highland;
+      if (!flatZone && isNaturalLava(seed, wx, wy)) {
+        tiles[idx] = TileKind.Lava;
+        elevation[idx] = 1;
+        continue;
+      } else if (!flatZone && isWaterfallTile(seed, wx, wy)) {
+        tiles[idx] = TileKind.Waterfall;
+        elevation[idx] = 2;
+        hasWater = true;
+        continue;
+      } else if (!flatZone && elevNoise > 0.36 && effectiveRiver > 2.4) {
+        tiles[idx] =
+          biome === RegionBiome.Volcanic
+            ? TileKind.VolcanicRock
+            : elevNoise > 0.49
+              ? TileKind.Cliff
+              : TileKind.Highland;
         elevation[idx] = elevNoise > 0.49 ? 3 : 2;
-      } else if (forestMask > 0.08 && !flatZone) {
+      } else if (!flatZone && biome === RegionBiome.Desert) {
+        tiles[idx] = TileKind.Desert;
+        elevation[idx] = 1;
+      } else if (!flatZone && biome === RegionBiome.Mudland) {
+        tiles[idx] = TileKind.Mud;
+        elevation[idx] = 1;
+      } else if (!flatZone && biome === RegionBiome.StonePlateau) {
+        tiles[idx] = TileKind.StoneFloor;
+        elevation[idx] = 1;
+      } else if (!flatZone && biome === RegionBiome.FertileDirt) {
+        tiles[idx] = TileKind.Dirt;
+        elevation[idx] = 1;
+      } else if (!flatZone && biome === RegionBiome.Volcanic) {
+        tiles[idx] = TileKind.VolcanicRock;
+        elevation[idx] = 1;
+      } else if ((forestMask > 0.08 || biome === RegionBiome.Forest) && !flatZone) {
         tiles[idx] = TileKind.ForestFloor;
         elevation[idx] = 1;
       } else if (moisture > 0.06 || distOrigin < 11.5) {
@@ -110,11 +147,26 @@ export function generateChunk(seed: number, cx: number, cy: number, currentTick 
 
       // Deterministic harvestable props (keep core settlement plaza clear)
       if (distOrigin < 9.5 || distTribe < 6.5) {
-        // Leave a few decorative edge trees just outside radius 9.5
         continue;
       }
 
       const tKind = tiles[idx] ?? TileKind.Grass;
+      if (tKind === TileKind.Desert || tKind === TileKind.VolcanicRock) {
+        if (rand01 < 0.055) {
+          props[idx] = PropKind.RockOutcrop;
+          propCharges[idx] = 5;
+          propMaxCharges[idx] = 5;
+        }
+        continue;
+      }
+      if (tKind === TileKind.StoneFloor) {
+        if (rand01 < 0.14) {
+          props[idx] = PropKind.RockOutcrop;
+          propCharges[idx] = 6;
+          propMaxCharges[idx] = 6;
+        }
+        continue;
+      }
       if (tKind === TileKind.Cliff) {
         if (rand01 < 0.24) {
           props[idx] = PropKind.RockOutcrop;

@@ -18,12 +18,13 @@ export interface BuildBarCallbacks {
   onClose: () => void;
 }
 
-type BuildCategory = 'aldea' | 'produccion' | 'defensa' | 'terreno' | 'gestion';
+type BuildCategory = 'aldea' | 'produccion' | 'defensa' | 'pisos' | 'terreno' | 'gestion';
 
 const CATEGORIES: readonly { id: BuildCategory; label: string }[] = [
   { id: 'aldea', label: 'Aldea' },
-  { id: 'produccion', label: 'Producción' },
+  { id: 'produccion', label: 'Granja' },
   { id: 'defensa', label: 'Defensa' },
+  { id: 'pisos', label: 'Pisos' },
   { id: 'terreno', label: 'Terreno' },
   { id: 'gestion', label: 'Gestión' },
 ];
@@ -31,27 +32,45 @@ const CATEGORIES: readonly { id: BuildCategory; label: string }[] = [
 const TOOL_BUTTONS: readonly { id: ArchitectTool; label: string; cat: BuildCategory; hint: string }[] = [
   // Aldea
   { id: 'build_house', label: 'Casa', cat: 'aldea', hint: 'Casa construida bloque a bloque con cama, mesa, sillas y horno (8 Ma, 3 Pi, 4 CV). Crece con la riqueza del dueño.' },
+  { id: 'build_hospital', label: 'Hospital', cat: 'aldea', hint: 'Hospital del Valle (10 Ma, 10 Pi, 2 Hi, 16 CV). Cura enfermedades y sana heridos para salvar a los aldeanos mortales.' },
   { id: 'build_bench', label: 'Banco', cat: 'aldea', hint: 'Banco de Madera (2 Ma, 1 CV). Los aldeanos se sientan a descansar, charlar y brindar con vino.' },
-  { id: 'build_well', label: 'Pozo', cat: 'aldea', hint: 'Pozo de Piedra (2 Ma, 6 Pi, 4 CV). Los granjeros llenan aquí sus cubos de agua para regar los cultivos.' },
+  { id: 'build_well', label: 'Pozo', cat: 'aldea', hint: 'Pozo de Piedra (2 Ma, 6 Pi, 4 CV). Apaga incendios cercanos y llena cubos de agua para regar cultivos.' },
   { id: 'build_tavern', label: 'Taberna', cat: 'aldea', hint: 'Taberna del Cuervo (12 Ma, 8 Pi, 1 Hi, 16 CV). Elabora Vino, reúne vecinos en días festivos y atrae colonos.' },
   { id: 'build_lantern', label: 'Farol', cat: 'aldea', hint: 'Farol Medieval (2 Ma, 1 Pi). Fuego voxel brillante que ilumina calles y caminos por la noche.' },
   { id: 'build_electric_lamp', label: 'Farola Eléctrica', cat: 'aldea', hint: 'Farola Eléctrica (1 Ma, 1 Pi, 2 Hi, 4 CV). Luz nocturna de gran alcance alimentada por la Planta Eléctrica.' },
-  { id: 'build_shrine', label: 'Santuario', cat: 'aldea', hint: 'Santuario del Valle (4 Ma, 10 Pi, 14 CV). Genera Fe para los Elegidos.' },
+  { id: 'build_shrine', label: 'Santuario', cat: 'aldea', hint: 'Santuario del Valle (4 Ma, 10 Pi, 14 CV). Genera Fe para los 2 Elegidos inmortales.' },
   { id: 'build_bridge', label: 'Puente', cat: 'aldea', hint: 'Puente Medieval (6 Ma, 4 Pi, 4 CV). Colócalo SOBRE el río para cruzar a la otra orilla.' },
-  // Producción
+  // Producción & Ganado
   { id: 'build_farm', label: 'Granja', cat: 'produccion', hint: 'Granja de Trigo (5 Ma, 4 CV). Los aldeanos riegan con cubo de agua gota a gota hasta la cosecha dorada.' },
+  { id: 'build_mini_fence', label: 'Valla Corral', cat: 'produccion', hint: 'Valla Baja de Corral (1 Ma). Encierra gallinas, vacas, ovejas y cerdos alrededor de casas y granjas.' },
+  { id: 'build_mini_gate', label: 'Puerta Corral', cat: 'produccion', hint: 'Puertita de Corral (1 Ma). Permite entrar a tus aldeanos y mantiene dentro al ganado.' },
+  { id: 'spawn_hen', label: '+Gallina', cat: 'produccion', hint: 'Cría una Gallina (4 CV). Pone huevos frescos (+Comida); el doble si hay un Gallo cerca.' },
+  { id: 'spawn_rooster', label: '+Gallo', cat: 'produccion', hint: 'Cría un Gallo (4 CV). Canta al amanecer y duplica la puesta de las gallinas cercanas.' },
+  { id: 'spawn_cow', label: '+Vaca', cat: 'produccion', hint: 'Cría una Vaca (8 CV). Produce leche diaria (+2 Comida) para toda la colonia.' },
+  { id: 'spawn_sheep', label: '+Oveja', cat: 'produccion', hint: 'Cría una Oveja (4 CV). Aporta lana y pieles cálidas (+1 Pieles) para comercio e invierno.' },
+  { id: 'spawn_pig', label: '+Cerdo', cat: 'produccion', hint: 'Cría un Cerdo (8 CV). Abona granjas cercanas y rinde carne abundante (+2 Carne).' },
   { id: 'build_windmill', label: 'Molino', cat: 'produccion', hint: 'Molino de Viento (10 Ma, 6 Pi, 1 Hi, 12 CV). Duplica la cosecha de granjas cercanas.' },
-  { id: 'build_powerplant', label: 'Planta Eléctrica', cat: 'produccion', hint: 'Planta Eléctrica (6 Ma, 10 Pi, 4 Hi, 16 CV). Funciona con Gasolina; los aldeanos la mantienen para dar luz a la aldea.' },
-  { id: 'build_tradehall', label: 'Lonja Trueque', cat: 'produccion', hint: 'Lonja de Trueque (10 Ma, 8 Pi, 1 Hi, 14 CV). Trueque regional, fortalece la moneda CV y prospera los hogares.' },
+  { id: 'build_powerplant', label: 'Planta Eléctrica', cat: 'produccion', hint: 'Planta Eléctrica (6 Ma, 10 Pi, 4 Hi, 16 CV). Funciona con Gasolina; da luz eléctrica a la aldea.' },
+  { id: 'build_tradehall', label: 'Lonja Trueque', cat: 'produccion', hint: 'Lonja de Trueque (10 Ma, 8 Pi, 1 Hi, 14 CV). Trueque regional y moneda CV más fuerte.' },
   { id: 'build_granary', label: 'Granero', cat: 'produccion', hint: 'Granero Comunal (8 Ma, 4 Pi, 6 CV). Reserva de víveres y trigo.' },
   { id: 'build_lumber', label: 'Aserradero', cat: 'produccion', hint: 'Aserradero (7 Ma, 2 Pi, 5 CV). Acopio de madera, rocas y despacho de carretas.' },
   { id: 'build_market', label: 'Mercado', cat: 'produccion', hint: 'Puesto de Mercado (6 Ma, 1 Pi, 6 CV). Activa comercio diario y atrae viajeros.' },
   { id: 'build_smithy', label: 'Herrería', cat: 'produccion', hint: 'Herrería y Armería (6 Ma, 6 Pi, 2 Hi, 12 CV). Forja armas y herramientas.' },
   // Defensa
-  { id: 'build_hq', label: 'Cuartel General', cat: 'defensa', hint: 'Cuartel General (10 Ma, 12 Pi, 3 Hi, 18 CV). Arma a la guardia, eleva la seguridad y coordina la defensa.' },
+  { id: 'build_hq', label: 'Cuartel General', cat: 'defensa', hint: 'Cuartel General (10 Ma, 12 Pi, 3 Hi, 18 CV). Equipa a la guardia con Pistolas y Rifles de largo alcance.' },
+  { id: 'build_prison', label: 'Retención', cat: 'defensa', hint: 'Centro de Retención (6 Ma, 12 Pi, 3 Hi, 14 CV). Los guardias arrestan y encierran saqueadores entre rejas.' },
   { id: 'build_wall', label: 'Muralla', cat: 'defensa', hint: 'Arrastra para trazar murallas en Línea, Cuadrado, Redondo, Octógono o Libre (N1-N6).' },
-  { id: 'build_gate', label: 'Puerta', cat: 'defensa', hint: 'Puerta Fortificada (N1-N6). Toca una muralla existente para abrir una entrada en ella.' },
+  { id: 'build_gate', label: 'Puerta', cat: 'defensa', hint: 'Puerta Fortificada (N1-N6). Tus aldeanos cruzan por las puertas automáticamente.' },
   { id: 'build_tower', label: 'Torre Vigía', cat: 'defensa', hint: 'Torre de Vigía N1-N3 (8 Ma, 2 Pi, 6 CV). Dispara flechas a lobos y saqueadores.' },
+  // Pisos Sandbox (pinta incluso sobre ríos!)
+  { id: 'floor_wood', label: 'Tarima Madera', cat: 'pisos', hint: 'Toca o arrastra (1 Ma) para poner tarima de madera incluso SOBRE RÍOS y crear muelles o separadores.' },
+  { id: 'floor_stone', label: 'Piso Piedra', cat: 'pisos', hint: 'Toca o arrastra (1 Pi) para adoquinar caminos de piedra cortafuegos incluso sobre el río.' },
+  { id: 'floor_grass', label: 'Pasto', cat: 'pisos', hint: 'Pinta pradera verde firme en cualquier celda (incluso sobre agua).' },
+  { id: 'floor_dirt', label: 'Tierra', cat: 'pisos', hint: 'Pinta suelo de tierra fértil cortafuegos en cualquier lugar.' },
+  { id: 'floor_mud', label: 'Barro', cat: 'pisos', hint: 'Pinta barro húmedo ignífugo (frena propagación de fuego).' },
+  { id: 'floor_sand', label: 'Arena', cat: 'pisos', hint: 'Pinta arena de desierto ignífuga.' },
+  { id: 'floor_lava', label: 'Lava', cat: 'pisos', hint: 'Canal de Lava (2 Pi): ilumina y enciende solo madera/pasto adyacente con propagación inteligente controlada.' },
+  { id: 'floor_clear', label: 'Quitar Piso', cat: 'pisos', hint: 'Limpia el piso pintado y restaura el terreno o río natural debajo.' },
   // Terreno
   { id: 'sculpt_flatten', label: 'Aplanar', cat: 'terreno', hint: 'Toca el suelo para aplanar una meseta uniforme lista para edificar.' },
   { id: 'sculpt_raise', label: 'Montaña', cat: 'terreno', hint: 'Toca repetidamente para elevar colinas voxel y picos nevados.' },

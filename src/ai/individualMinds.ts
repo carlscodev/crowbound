@@ -199,7 +199,7 @@ export class IndividualMindStore {
     } else if (traitA === 'valiente') {
       lineA = `${nameB}, como ${ROLES[a.role].toLowerCase()} vigilo bien el río y las murallas.`;
     } else {
-      lineA = `Hola ${nameB}, ando en ${INTENTION_LABELS[a.intention].toLowerCase()} y llevo ${HELD_ITEM_LABELS[a.heldItem].toLowerCase()}.`;
+      lineA = `Hola ${nameB}, ando ${INTENTION_LABELS[a.intention].toLowerCase()} y llevo ${HELD_ITEM_LABELS[a.heldItem].toLowerCase()}.`;
     }
 
     let lineB: string;

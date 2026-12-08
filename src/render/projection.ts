@@ -88,6 +88,16 @@ export function pickEntityAtScreen3D(
       best = { kind: 'pet', id: pet.id };
     }
   }
+  for (const live of snapshot.livestock) {
+    const gy = sampleWalkHeight(seed, live.x, live.y);
+    const p = camera.projectWorldToScreen(live.x, gy + 0.30, live.y, viewportW, viewportH);
+    if (!p.inFront) continue;
+    const d = Math.hypot(screenX - p.sx, screenY - p.sy);
+    if (d < bestDist) {
+      bestDist = d;
+      best = { kind: 'livestock', id: live.id };
+    }
+  }
   for (const w of snapshot.wildlife) {
     const gy = sampleWalkHeight(seed, w.x, w.y);
     const p = camera.projectWorldToScreen(w.x, gy + 0.35, w.y, viewportW, viewportH);

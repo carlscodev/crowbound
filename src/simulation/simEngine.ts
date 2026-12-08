@@ -1,16 +1,23 @@
+import { computeValdecuervoDate } from '../core/calendar.ts';
 import {
   BUILDING_LABELS,
+  BodyBuild,
   BuildingKind,
   CHILD_NAMES,
   ChosenPowerId,
   CitizenActivity,
-  DAYS_PER_SEASON,
   DiplomacyId,
   FEMALE_NAMES,
+  FLOOR_TILE_LABELS,
+  FloorTileKind,
   FxBurstKind,
   GRAVITY_MPS2,
   INITIAL_PALISADE_RADIUS,
+  IllnessId,
+  LIVESTOCK_LABELS,
+  LivestockSpecies,
   MALE_NAMES,
+  MAX_FIRES,
   MAX_FX_BURSTS,
   MAX_PROJECTILES,
   MAX_WATER_DROPS,
@@ -31,6 +38,7 @@ import {
   TownPlanId,
   WeaponId,
   WeatherKind,
+  ageYearsToLifeStage,
 } from '../core/constants.ts';
 import { hashTypedArrays } from '../core/hash.ts';
 import { SeededRng } from '../core/rng.ts';
@@ -41,8 +49,11 @@ import type {
   BuildingSnapshot,
   CarriageSnapshot,
   CitizenSnapshot,
+  FireSnapshot,
+  FloorEditCell,
   FootpathCell,
   FxBurstSnapshot,
+  LivestockSnapshot,
   LlmVillageDirectives,
   MarineCreatureSnapshot,
   PetSnapshot,
@@ -61,6 +72,7 @@ import type {
 } from '../core/types.ts';
 import { ResourceLedger, type SerializedLedger } from '../economy/ledger.ts';
 import { MarketSystem } from '../economy/market.ts';
+import { pickLivestockName, seedStarterLivestock, stepLivestockEcology } from '../ecology/livestock.ts';
 import { seedRiverMarineLife, stepRiverMarineLife } from '../ecology/marine.ts';
 import { stepPetsEcology } from '../ecology/pets.ts';
 import { countActiveRaiders, spawnRaiderParty, stepRaiders } from '../ecology/raiders.ts';
@@ -73,6 +85,7 @@ import {
   demolishPlayerAt,
   foundVillageAt,
   movePlayerBuilding,
+  paintPlayerFloor,
   placePlayerBuilding,
   placePlayerWallBatch,
   sculptPlayerTerrain,
@@ -85,6 +98,8 @@ import {
   type SerializedBuildings,
   type SerializedCarriages,
   type SerializedCitizens,
+  type SerializedFires,
+  type SerializedLivestock,
   type SerializedPets,
   type SerializedRaiders,
   type SerializedTheaters,
@@ -96,6 +111,7 @@ import {
   seedMinesAndCarriages,
   stepExpeditionsAndCarriages,
 } from './expeditions.ts';
+import { stepSmartFireAndLava } from './fireSystem.ts';
 import {
   _pickSpeaker,
   collectMunicipalTaxes,
@@ -626,6 +642,7 @@ export class SimEngine {
     seedInitialWildlife(this.ecs, this.chunks, this.worldRng);
     seedInitialTribes(this.ecs, this.chunks, this.worldRng);
     seedRiverMarineLife(this.ecs, this.chunks, this.marineRng, 0, 0);
+    seedStarterLivestock(this.ecs, this.chunks, this.worldRng, 0, 0, 0);
 
     for (let i = -3; i <= 3; i++) {
       this.ecs.stepFootpath(i, 0);
@@ -660,8 +677,7 @@ export class SimEngine {
   }
 
   getSeason(): number {
-    const dayIdx = Math.floor((this.tick + Math.floor(TICKS_PER_DAY * 0.34)) / TICKS_PER_DAY);
-    return Math.floor(dayIdx / DAYS_PER_SEASON) % 4;
+    return computeValdecuervoDate(this.getDay(), this.getDayTime()).seasonIndex;
   }
 
   step(): void {
@@ -708,6 +724,7 @@ export class SimEngine {
 
       stepExpeditionsAndCarriages(this.ecs, this.chunks, this.ledger, this.tick, day, this.pendingAudio);
       stepPetsEcology(this.ecs, this.chunks, this.tick, this.pendingAudio);
+      stepLivestockEcology(this.ecs, this.chunks, this.ledger, this.tick, dayTime, this.pendingAudio);
       stepWildlifeEcology(this.ecs, this.chunks, this.tick, this.palisadeRadius, dayTime, this.worldRng);
       stepRivalTribes(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius);
       stepRaiders(this.ecs, this.chunks, this.ledger, this.tick, day, this.palisadeRadius, this.pendingAudio);
@@ -785,6 +802,15 @@ export class SimEngine {
     }
 
     this.stepWeather();
+    stepSmartFireAndLava(
+      this.ecs,
+      this.chunks,
+      this.worldRng,
+      this.tick,
+      this.weather,
+      this.weatherIntensity,
+      this.pendingAudio,
+    );
     resolveEntityCollisions(this.ecs, this.chunks, this.tick);
 
     // Advance live 2-citizen AI conversation turns (Turn 0 = Speaker A -> Turn 1 = Speaker B replying!)
@@ -895,7 +921,9 @@ export class SimEngine {
       const ttl = (this.ecs.projTtl[i] ?? 1) - 1;
       const nx = (this.ecs.projX[i] ?? 0) + (this.ecs.projVx[i] ?? 0) * SIM_DT;
       const ny = (this.ecs.projY[i] ?? 0) + (this.ecs.projVy[i] ?? 0) * SIM_DT;
-      const vz = (this.ecs.projVz[i] ?? 0) - GRAVITY_MPS2 * SIM_DT;
+      const pKind = this.ecs.projKind[i] ?? 0;
+      const gravScale = pKind === 2 ? 0.08 : 1.0;
+      const vz = (this.ecs.projVz[i] ?? 0) - GRAVITY_MPS2 * gravScale * SIM_DT;
       const nz = (this.ecs.projZ[i] ?? 1.0) + vz * SIM_DT;
       this.ecs.projX[i] = nx;
       this.ecs.projY[i] = ny;
@@ -1051,6 +1079,9 @@ export class SimEngine {
       this.pioneerTargetY = res.nextY;
       if (firstFounding) {
         this.nextRaidTick = this.tick + 2400;
+        if (this.ecs.livestockCount === 0) {
+          seedStarterLivestock(this.ecs, this.chunks, this.worldRng, this.settlementX, this.settlementY, this.tick);
+        }
       }
       this.chunks.ensureRegion(this.settlementX, this.settlementY, 3, this.tick);
     }
@@ -1208,6 +1239,67 @@ export class SimEngine {
     return sculptPlayerTerrain(this.ecs, this.seed, mode, worldX, worldY, radius, this.tick, this.pendingAudio);
   }
 
+  paintFloor(floorKind: FloorTileKind, worldX: number, worldY: number, radius = 0): number {
+    const res = paintPlayerFloor(
+      this.ecs,
+      this.chunks,
+      floorKind,
+      worldX,
+      worldY,
+      radius,
+      this.tick,
+      this.pendingAudio,
+    );
+    if (res.painted > 0) {
+      const label = FLOOR_TILE_LABELS[floorKind] ?? res.label;
+      this.pushFeedback(
+        floorKind === FloorTileKind.None ? 'Piso despejado.' : `${label} colocado (${res.painted} losa${res.painted > 1 ? 's' : ''}).`,
+        'ok',
+      );
+    }
+    return res.painted;
+  }
+
+  spawnPlayerLivestock(species: LivestockSpecies, worldX: number, worldY: number): boolean {
+    if (!this.chunks.isWalkable(worldX, worldY, this.tick)) {
+      this.pushFeedback('Coloca el animal en terreno firme o dentro de un corral.', 'error');
+      return false;
+    }
+    const cost = species === LivestockSpecies.Cow || species === LivestockSpecies.Pig ? 8 : 4;
+    if (this.ledger.getBalance('TOWN_TREASURY', ResourceId.Monedas) < cost) {
+      this.pushFeedback(`Necesitas ${cost} CV en tesorería para criar ${LIVESTOCK_LABELS[species]}.`, 'error');
+      return false;
+    }
+    this.ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', ResourceId.Monedas, cost, this.tick, `Compra de ${LIVESTOCK_LABELS[species]}`);
+    const ownerId = this.ecs.citizenCount > 0 ? this.ecs.livestockCount % this.ecs.citizenCount : -1;
+    const id = this.ecs.spawnLivestock({
+      name: pickLivestockName(species, this.ecs.livestockCount + this.tick),
+      species,
+      ownerId,
+      x: worldX,
+      y: worldY,
+      rngSeed: this.worldRng.int(1, 0x7fffffff),
+    });
+    if (id < 0) {
+      this.pushFeedback('Límite máximo de ganado alcanzado.', 'error');
+      return false;
+    }
+    const cueKind =
+      species === LivestockSpecies.Rooster
+        ? 'rooster'
+        : species === LivestockSpecies.Cow
+          ? 'cow'
+          : species === LivestockSpecies.Sheep
+            ? 'sheep'
+            : species === LivestockSpecies.Pig
+              ? 'pig'
+              : 'chicken';
+    this.pendingAudio.push({ kind: cueKind, intensity: 0.6 });
+    this.ecs.addChronicle(this.tick, this.getDay(), `Se incorpora un nuevo ejemplar de ${LIVESTOCK_LABELS[species]} al corral.`, 'positive');
+    this.pushFeedback(`${LIVESTOCK_LABELS[species]} añadido al corral.`, 'ok');
+    return true;
+  }
+
   cycleWeather(): WeatherKind {
     this.weather = ((this.weather + 1) % 5) as WeatherKind;
     this.weatherTimer = 950;
@@ -1327,14 +1419,29 @@ export class SimEngine {
   buildSnapshot(): WorldSnapshot {
     const citizens: CitizenSnapshot[] = [];
     let homelessCount = 0;
+    let sickCount = 0;
+    let prisonerCount = 0;
     for (let c = 0; c < this.ecs.citizenCount; c++) {
       if ((this.ecs.citizenActive[c] ?? 0) === 0) continue;
       const homeId = this.ecs.citizenHomeId[c] ?? -1;
       if (homeId < 0 && (this.ecs.citizenSexAge[c] ?? 0) !== SexAge.Child) homelessCount++;
+      const illness = (this.ecs.citizenIllness[c] ?? IllnessId.None) as IllnessId;
+      if (illness !== IllnessId.None) sickCount++;
+      const imprisoned = (this.ecs.citizenImprisonedTicks[c] ?? 0) > 0;
+      if (imprisoned) prisonerCount++;
+      const ageYears = this.ecs.citizenAgeYears[c] ?? 24;
+      const skinGene = this.ecs.citizenSkinGene[c] ?? (c * 2654435761) >>> 0;
+      const bodyBuild = ((skinGene >>> 8) % 5) as BodyBuild;
       citizens.push({
         id: c,
         name: this.ecs.citizenNames[c] ?? 'Vecino',
         sexAge: (this.ecs.citizenSexAge[c] ?? 0) as SexAge,
+        ageYears,
+        lifeStage: ageYearsToLifeStage(ageYears),
+        illness,
+        imprisoned,
+        skinGene,
+        bodyBuild,
         role: (this.ecs.citizenRole[c] ?? 0) as RoleId,
         x: this.ecs.citizenX[c] ?? 0,
         y: this.ecs.citizenY[c] ?? 0,
@@ -1415,6 +1522,7 @@ export class SimEngine {
     const raiders: RaiderSnapshot[] = [];
     for (let r = 0; r < this.ecs.raiderCount; r++) {
       if ((this.ecs.raiderActive[r] ?? 0) === 0) continue;
+      if ((this.ecs.raiderState[r] ?? 0) === 4) prisonerCount++;
       raiders.push({
         id: r,
         name: this.ecs.raiderNames[r] ?? 'Saqueador',
@@ -1610,7 +1718,45 @@ export class SimEngine {
       });
     }
 
+    const livestock: LivestockSnapshot[] = [];
+    for (let i = 0; i < this.ecs.livestockCount; i++) {
+      if ((this.ecs.liveActive[i] ?? 0) === 0) continue;
+      livestock.push({
+        id: i,
+        name: this.ecs.liveNames[i] ?? 'Ganado',
+        species: (this.ecs.liveSpecies[i] ?? 0) as LivestockSpecies,
+        ownerId: this.ecs.liveOwnerId[i] ?? -1,
+        x: this.ecs.liveX[i] ?? 0,
+        y: this.ecs.liveY[i] ?? 0,
+        facing: this.ecs.liveFacing[i] ?? 1,
+        animPhase: this.ecs.liveAnimPhase[i] ?? 0,
+        readyPct: Math.min(100, Math.round(((this.ecs.liveProdTicks[i] ?? 0) / 600) * 100)),
+      });
+    }
+
+    const fires: FireSnapshot[] = [];
+    for (let i = 0; i < MAX_FIRES; i++) {
+      if ((this.ecs.fireActive[i] ?? 0) === 0) continue;
+      fires.push({
+        x: this.ecs.fireX[i] ?? 0,
+        y: this.ecs.fireY[i] ?? 0,
+        intensity: this.ecs.fireIntensity[i] ?? 0.6,
+      });
+    }
+
+    const floorEdits: FloorEditCell[] = [];
+    for (const [k, kind] of this.ecs.floorEditMap.entries()) {
+      const comma = k.indexOf(',');
+      floorEdits.push({
+        tx: Number(k.slice(0, comma)),
+        ty: Number(k.slice(comma + 1)),
+        kind,
+      });
+    }
+
     const dayNow = this.getDay();
+    const dayTimeNow = this.getDayTime();
+    const calendar = computeValdecuervoDate(dayNow, dayTimeNow);
     const isHoliday = dayNow % 3 === 0 || dayNow <= this.holidayUntilDay;
     const holidayNames = ['Feria del Vino', 'Día del Alba', 'Fiesta de la Cosecha', 'Verbena del Río'];
     const holidayName = isHoliday ? (holidayNames[dayNow % holidayNames.length] ?? 'Día de Fiesta') : '';
@@ -1618,9 +1764,10 @@ export class SimEngine {
     return {
       seed: this.seed,
       tick: this.tick,
-      day: this.getDay(),
-      dayTime: this.getDayTime(),
-      season: this.getSeason(),
+      day: dayNow,
+      dayTime: dayTimeNow,
+      season: calendar.seasonIndex,
+      calendar,
       speed: this.speed,
       settlementName: this.settlementName,
       founded: this.founded,
@@ -1664,9 +1811,11 @@ export class SimEngine {
       holidayName,
       citizens,
       pets,
+      livestock,
       wildlife,
       marine,
       waterDrops,
+      fires,
       raiders,
       carriages,
       waterRipples,
@@ -1678,6 +1827,9 @@ export class SimEngine {
       theaters,
       footpaths,
       terrainEdits,
+      floorEdits,
+      prisonerCount,
+      sickCount,
       clearedProps: this.chunks.getVisualPropOverrides(),
       chronicle: this.ecs.chronicle.slice(-24).reverse(),
       recentLedger: this.ledger.getHistory().slice(-20).reverse(),
@@ -1729,6 +1881,9 @@ export class SimEngine {
       currencyValue: this.market.currencyValue,
       tradeVolumeWindow: this.market.tradeVolumeWindow,
       holidayUntilDay: this.holidayUntilDay,
+      livestockJson: JSON.stringify(this.ecs.serializeLivestock()),
+      firesJson: JSON.stringify(this.ecs.serializeFires()),
+      floorEditsJson: JSON.stringify(Array.from(this.ecs.floorEditMap.entries())),
     };
   }
 
@@ -1792,6 +1947,22 @@ export class SimEngine {
       const edits = JSON.parse(state.terrainEditsJson) as Array<[string, number]>;
       for (const [k, v] of edits) {
         this.ecs.terrainEditMap.set(k, v);
+      }
+    }
+
+    if (state.livestockJson) {
+      this.ecs.deserializeLivestock(JSON.parse(state.livestockJson) as SerializedLivestock);
+    }
+    if (state.firesJson) {
+      this.ecs.deserializeFires(JSON.parse(state.firesJson) as SerializedFires);
+    }
+    this.ecs.floorEditMap.clear();
+    if (state.floorEditsJson) {
+      const fEdits = JSON.parse(state.floorEditsJson) as Array<[string, FloorTileKind]>;
+      for (const [k, kind] of fEdits) {
+        this.ecs.floorEditMap.set(k, kind);
+        const comma = k.indexOf(',');
+        this.chunks.setFloorOverride(Number(k.slice(0, comma)), Number(k.slice(comma + 1)), kind);
       }
     }
 

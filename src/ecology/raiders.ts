@@ -1,6 +1,7 @@
 import {
   BuildingKind,
   FxBurstKind,
+  IllnessId,
   MemoryKind,
   RAIDER_NAMES,
   ResourceId,
@@ -94,8 +95,37 @@ export function stepRaiders(
     }
   }
 
+  // Locate Prison cell if built so guards can arrest defeated/captured raiders!
+  let prisonId = -1;
+  let prisonX = 0;
+  let prisonY = 0;
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Prison) {
+      prisonId = b;
+      prisonX = ecs.bldX[b] ?? 0;
+      prisonY = ecs.bldY[b] ?? 0;
+      break;
+    }
+  }
+
   for (let r = 0; r < ecs.raiderCount; r++) {
     if ((ecs.raiderActive[r] ?? 0) === 0) continue;
+
+    // Arrested prisoners stay securely behind bars inside the Detention Center until sentence finishes!
+    const prisonTicks = ecs.raiderImprisonedTicks[r] ?? 0;
+    if (prisonTicks > 0 || (ecs.raiderState[r] ?? 0) === 4) {
+      if (prisonId < 0 || prisonTicks <= 1) {
+        ecs.raiderImprisonedTicks[r] = 0;
+        ecs.raiderActive[r] = 0;
+        ecs.addChronicle(tick, day, `${ecs.raiderNames[r] ?? 'Un preso'} cumplió condena y abandonó el valle.`, 'neutral');
+      } else {
+        ecs.raiderImprisonedTicks[r] = prisonTicks - 1;
+        ecs.raiderX[r] = prisonX + ((r % 2) - 0.5) * 0.45;
+        ecs.raiderY[r] = prisonY + 0.15;
+        ecs.raiderState[r] = 4;
+      }
+      continue;
+    }
 
     let rx = ecs.raiderX[r] ?? 0;
     let ry = ecs.raiderY[r] ?? 0;
@@ -147,47 +177,102 @@ export function stepRaiders(
           }
         }
 
-        if (targetCitizen >= 0 && bestD2 < 42) {
+        if (targetCitizen >= 0 && bestD2 < 95) {
           state = 2;
           const cx = ecs.citizenX[targetCitizen] ?? 0;
           const cy = ecs.citizenY[targetCitizen] ?? 0;
           ecs.raiderTargetX[r] = cx;
           ecs.raiderTargetY[r] = cy;
 
+          const distNow = Math.sqrt(bestD2);
           const weapon = (ecs.raiderWeapon[r] ?? WeaponId.Club) as WeaponId;
           const reach = weapon === WeaponId.Bow ? 4.8 : 1.7;
 
-          if (Math.sqrt(bestD2) <= reach) {
+          // Ranged Guard Firepower: Pistols & Rifles shoot incoming threats from afar with tracer bullets!
+          const cWeapon = (ecs.citizenWeapon[targetCitizen] ?? WeaponId.None) as WeaponId;
+          const isChosen = (ecs.citizenChosen[targetCitizen] ?? 0) === 1;
+          const isGuard = (ecs.citizenRole[targetCitizen] ?? 0) === RoleId.Guardia;
+          const gunRange = cWeapon === WeaponId.Rifle ? 9.5 : cWeapon === WeaponId.Pistol ? 6.8 : 0;
+
+          if (gunRange > 0 && distNow <= gunRange && distNow > reach) {
+            const angToRaider = Math.atan2(ry - cy, rx - cx);
+            ecs.citizenActionSwing[targetCitizen] = 1.0;
+            ecs.spawnProjectile(cx, cy, Math.cos(angToRaider) * 18, Math.sin(angToRaider) * 18, 2, 16);
+            audioEvents.push({ kind: 'gunshot', intensity: cWeapon === WeaponId.Rifle ? 0.85 : 0.65 });
+            const shotDmg = (cWeapon === WeaponId.Rifle ? 34 : 24) + (isChosen ? 12 : 0);
+            ecs.raiderHealth[r] = hp - shotDmg;
+            ecs.raiderVx[r] = Math.cos(angToRaider) * 3.8;
+            ecs.raiderVy[r] = Math.sin(angToRaider) * 3.8;
+            if ((ecs.raiderHealth[r] ?? 0) <= 0) {
+              const lootQty = ecs.raiderLootQty[r] ?? 0;
+              const lootType = (ecs.raiderLootType[r] ?? ResourceId.Monedas) as ResourceId;
+              if (lootQty > 0) {
+                ledger.transfer('TRIBE_TRADE', 'TOWN_TREASURY', lootType, lootQty, tick, 'Botín recuperado');
+              }
+              ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Hierro, 2, tick, 'Armas confiscadas');
+              ecs.memories.addCitizenMemory(targetCitizen, tick, MemoryKind.RaidDefended, -1, 8, 1);
+              if (prisonId >= 0) {
+                ecs.raiderState[r] = 4;
+                ecs.raiderImprisonedTicks[r] = 760;
+                ecs.raiderHealth[r] = 45;
+                ecs.raiderX[r] = prisonX;
+                ecs.raiderY[r] = prisonY;
+                audioEvents.push({ kind: 'arrest', intensity: 0.78 });
+                ecs.addChronicle(
+                  tick,
+                  day,
+                  `${ecs.citizenNames[targetCitizen] ?? 'La guardia'} capturó a ${ecs.raiderNames[r] ?? 'un saqueador'} y lo encerró en el Centro de Retención.`,
+                  'positive',
+                );
+              } else {
+                ecs.raiderActive[r] = 0;
+                ecs.addChronicle(
+                  tick,
+                  day,
+                  `${ecs.citizenNames[targetCitizen] ?? 'La guardia'} abatió a ${ecs.raiderNames[r] ?? 'un saqueador'} con ${cWeapon === WeaponId.Rifle ? 'rifle' : 'pistola'}.`,
+                  'positive',
+                );
+              }
+              continue;
+            }
+          }
+
+          if (distNow <= reach) {
             ecs.raiderActionSwing[r] = 1.0;
             const ang = Math.atan2(cy - ry, cx - rx);
             if (weapon === WeaponId.Bow) {
               ecs.spawnProjectile(rx, ry, Math.cos(ang) * 9, Math.sin(ang) * 9, 0, 20);
             }
-            const dmg = weapon === WeaponId.Sword ? 11 : weapon === WeaponId.Spear ? 9 : 7;
-            ecs.citizenHealth[targetCitizen] = Math.max(15, (ecs.citizenHealth[targetCitizen] ?? 100) - dmg);
+            const dmg = weapon === WeaponId.Sword ? 12 : weapon === WeaponId.Spear ? 10 : 8;
+            // ONLY the 2 Chosen Ones are immortal; regular citizens can be wounded or killed in attacks!
+            const minHp = isChosen ? 38 : 0;
+            const nextHp = Math.max(minHp, (ecs.citizenHealth[targetCitizen] ?? 100) - dmg);
+            ecs.citizenHealth[targetCitizen] = nextHp;
+            if (!isChosen && nextHp > 0 && nextHp < 60 && (ecs.citizenIllness[targetCitizen] ?? 0) === IllnessId.None) {
+              ecs.citizenIllness[targetCitizen] = IllnessId.Wounded;
+            }
             ecs.needSafety[targetCitizen] = Math.max(0, (ecs.needSafety[targetCitizen] ?? 50) - 20);
-            // Physical knockback on citizen
             ecs.citizenVx[targetCitizen] = Math.cos(ang) * 2.5;
             ecs.citizenVy[targetCitizen] = Math.sin(ang) * 2.5;
             ecs.spawnFxBurst(FxBurstKind.Clash, (rx + cx) * 0.5, (ry + cy) * 0.5, tick, 14);
-            audioEvents.push({ kind: 'clash', intensity: 0.7 });
+            audioEvents.push({ kind: cWeapon >= WeaponId.Pistol ? 'gunshot' : 'clash', intensity: 0.72 });
 
-            // Defender counter-attack scaled by real weapon & Chosen One blessing!
-            const cWeapon = (ecs.citizenWeapon[targetCitizen] ?? WeaponId.None) as WeaponId;
-            const isChosen = (ecs.citizenChosen[targetCitizen] ?? 0) === 1;
-            const isGuard = (ecs.citizenRole[targetCitizen] ?? 0) === RoleId.Guardia;
             const counterDmg =
-              (cWeapon === WeaponId.SacredStaff
-                ? 36
-                : cWeapon === WeaponId.Sword
-                  ? 26
-                  : cWeapon === WeaponId.Spear
-                    ? 22
-                    : cWeapon === WeaponId.Bow
-                      ? 19
-                      : cWeapon === WeaponId.Club
-                        ? 13
-                        : 7) +
+              (cWeapon === WeaponId.Rifle
+                ? 42
+                : cWeapon === WeaponId.Pistol
+                  ? 32
+                  : cWeapon === WeaponId.SacredStaff
+                    ? 36
+                    : cWeapon === WeaponId.Sword
+                      ? 26
+                      : cWeapon === WeaponId.Spear
+                        ? 22
+                        : cWeapon === WeaponId.Bow
+                          ? 19
+                          : cWeapon === WeaponId.Club
+                            ? 13
+                            : 7) +
               (isChosen ? 14 : isGuard ? 6 : 0);
 
             ecs.citizenActionSwing[targetCitizen] = 1.0;
@@ -196,8 +281,6 @@ export function stepRaiders(
             ecs.raiderVy[r] = -Math.sin(ang) * 4.2;
 
             if ((ecs.raiderHealth[r] ?? 0) <= 0) {
-              ecs.raiderActive[r] = 0;
-              // Recover loot & drop iron weapon scrap into closed-loop ledger
               const lootQty = ecs.raiderLootQty[r] ?? 0;
               const lootType = (ecs.raiderLootType[r] ?? ResourceId.Monedas) as ResourceId;
               if (lootQty > 0) {
@@ -205,12 +288,28 @@ export function stepRaiders(
               }
               ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Hierro, 2, tick, 'Armas de saqueador');
               ecs.memories.addCitizenMemory(targetCitizen, tick, MemoryKind.RaidDefended, -1, 8, 1);
-              ecs.addChronicle(
-                tick,
-                day,
-                `${ecs.citizenNames[targetCitizen] ?? 'La guardia'} derrotó al saqueador ${ecs.raiderNames[r] ?? 'bandido'}.`,
-                'positive',
-              );
+              if (prisonId >= 0) {
+                ecs.raiderState[r] = 4;
+                ecs.raiderImprisonedTicks[r] = 760;
+                ecs.raiderHealth[r] = 45;
+                ecs.raiderX[r] = prisonX;
+                ecs.raiderY[r] = prisonY;
+                audioEvents.push({ kind: 'arrest', intensity: 0.78 });
+                ecs.addChronicle(
+                  tick,
+                  day,
+                  `${ecs.citizenNames[targetCitizen] ?? 'La guardia'} detuvo a ${ecs.raiderNames[r] ?? 'un saqueador'} y lo encerró en prisión.`,
+                  'positive',
+                );
+              } else {
+                ecs.raiderActive[r] = 0;
+                ecs.addChronicle(
+                  tick,
+                  day,
+                  `${ecs.citizenNames[targetCitizen] ?? 'La guardia'} derrotó al saqueador ${ecs.raiderNames[r] ?? 'bandido'}.`,
+                  'positive',
+                );
+              }
               continue;
             }
           }

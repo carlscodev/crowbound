@@ -3,15 +3,21 @@ import {
   CitizenActivity,
   DiplomacyId,
   EmotionId,
+  FloorTileKind,
   FxBurstKind,
   HeldItemKind,
+  IllnessId,
   IntentionId,
+  LivestockSpecies,
   MAX_BUILDINGS,
   MAX_CARRIAGES,
   MAX_CHRONICLE_ENTRIES,
   MAX_CITIZENS,
+  MAX_FIRES,
+  MAX_FLOOR_EDITS,
   MAX_FOOTPATH_CELLS,
   MAX_FX_BURSTS,
+  MAX_LIVESTOCK,
   MAX_MARINE,
   MAX_PETS,
   MAX_PROJECTILES,
@@ -57,6 +63,10 @@ export interface SerializedCitizens {
   activityTicks?: number[];
   waterLevel?: number[];
   benchId?: number[];
+  ageYears?: number[];
+  illness?: number[];
+  imprisonedTicks?: number[];
+  skinGene?: number[];
   spouseId: number[];
   coin: number[];
   carryType: number[];
@@ -209,6 +219,30 @@ export interface SerializedBuildings {
   occupants: number[];
 }
 
+export interface SerializedLivestock {
+  count: number;
+  names: string[];
+  active: number[];
+  species: number[];
+  ownerId: number[];
+  x: number[];
+  y: number[];
+  targetX: number[];
+  targetY: number[];
+  facing: number[];
+  animPhase: number[];
+  prodTicks: number[];
+  rngState: number[];
+}
+
+export interface SerializedFires {
+  active: number[];
+  x: number[];
+  y: number[];
+  intensity: number[];
+  ttl: number[];
+}
+
 export interface SerializedTheaters {
   active: number[];
   kind: number[];
@@ -244,6 +278,10 @@ export class EcsWorld {
   readonly citizenActivityTicks = new Uint16Array(MAX_CITIZENS);
   readonly citizenWaterLevel = new Float32Array(MAX_CITIZENS);
   readonly citizenBenchId = new Int16Array(MAX_CITIZENS);
+  readonly citizenAgeYears = new Float32Array(MAX_CITIZENS);
+  readonly citizenIllness = new Uint8Array(MAX_CITIZENS);
+  readonly citizenImprisonedTicks = new Int32Array(MAX_CITIZENS);
+  readonly citizenSkinGene = new Uint32Array(MAX_CITIZENS);
   readonly citizenSpouseId = new Int16Array(MAX_CITIZENS);
   readonly citizenCoin = new Int32Array(MAX_CITIZENS);
   readonly citizenCarryType = new Uint8Array(MAX_CITIZENS);
@@ -339,8 +377,31 @@ export class EcsWorld {
   readonly raiderHasTorch = new Uint8Array(MAX_RAIDERS);
   readonly raiderLootType = new Uint8Array(MAX_RAIDERS);
   readonly raiderLootQty = new Uint16Array(MAX_RAIDERS);
-  readonly raiderState = new Uint8Array(MAX_RAIDERS); // 0=approach, 1=pillage, 2=fight, 3=flee
+  readonly raiderState = new Uint8Array(MAX_RAIDERS); // 0=approach, 1=pillage, 2=fight, 3=flee, 4=imprisoned
+  readonly raiderImprisonedTicks = new Int32Array(MAX_RAIDERS);
   readonly raiderRngState = new Uint32Array(MAX_RAIDERS);
+
+  // Farm Livestock SoA (Hens, Roosters, Cows, Sheep, Pigs)
+  livestockCount = 0;
+  readonly liveNames: string[] = new Array<string>(MAX_LIVESTOCK).fill('');
+  readonly liveActive = new Uint8Array(MAX_LIVESTOCK);
+  readonly liveSpecies = new Uint8Array(MAX_LIVESTOCK);
+  readonly liveOwnerId = new Int16Array(MAX_LIVESTOCK);
+  readonly liveX = new Float32Array(MAX_LIVESTOCK);
+  readonly liveY = new Float32Array(MAX_LIVESTOCK);
+  readonly liveTargetX = new Float32Array(MAX_LIVESTOCK);
+  readonly liveTargetY = new Float32Array(MAX_LIVESTOCK);
+  readonly liveFacing = new Int8Array(MAX_LIVESTOCK);
+  readonly liveAnimPhase = new Float32Array(MAX_LIVESTOCK);
+  readonly liveProdTicks = new Uint16Array(MAX_LIVESTOCK);
+  readonly liveRngState = new Uint32Array(MAX_LIVESTOCK);
+
+  // Controlled Smart Fire Cells SoA
+  readonly fireActive = new Uint8Array(MAX_FIRES);
+  readonly fireX = new Float32Array(MAX_FIRES);
+  readonly fireY = new Float32Array(MAX_FIRES);
+  readonly fireIntensity = new Float32Array(MAX_FIRES);
+  readonly fireTtl = new Int16Array(MAX_FIRES);
 
   // Horse-Drawn Carriages SoA
   carriageCount = 0;
@@ -456,8 +517,9 @@ export class EcsWorld {
   readonly theaterStartTick = new Uint32Array(MAX_THEATER_EVENTS);
   readonly theaterEndTick = new Uint32Array(MAX_THEATER_EVENTS);
 
-  // Sparse terrain elevation deltas (sculpted hills, mountains, flattened terraces, moats)
+  // Sparse terrain elevation deltas & Sandbox painted floor tiles (wood decks, stone paving, mud, dirt, sand, lava!)
   readonly terrainEditMap = new Map<string, number>();
+  readonly floorEditMap = new Map<string, FloorTileKind>();
 
   // Footpaths & Chronicle
   readonly footpathMap = new Map<string, FootpathCell>();
@@ -478,6 +540,10 @@ export class EcsWorld {
     this.citizenActivityTicks.fill(0);
     this.citizenWaterLevel.fill(0);
     this.citizenBenchId.fill(-1);
+    this.citizenAgeYears.fill(24);
+    this.citizenIllness.fill(IllnessId.None);
+    this.citizenImprisonedTicks.fill(0);
+    this.citizenSkinGene.fill(0);
     this.citizenSpouseId.fill(-1);
     this.citizenLlmIntention.fill(-1);
     this.citizenTheaterId.fill(-1);
@@ -512,6 +578,18 @@ export class EcsWorld {
     this.raiderActionSwing.fill(0);
     this.raiderVx.fill(0);
     this.raiderVy.fill(0);
+    this.raiderImprisonedTicks.fill(0);
+
+    this.livestockCount = 0;
+    this.liveNames.fill('');
+    this.liveActive.fill(0);
+    this.liveOwnerId.fill(-1);
+    this.liveFacing.fill(1);
+    this.liveProdTicks.fill(0);
+
+    this.fireActive.fill(0);
+    this.fireIntensity.fill(0);
+    this.fireTtl.fill(0);
 
     this.carriageCount = 0;
     this.cartActive.fill(0);
@@ -549,6 +627,7 @@ export class EcsWorld {
     this.theaterActorB.fill(-1);
 
     this.terrainEditMap.clear();
+    this.floorEditMap.clear();
     this.footpathMap.clear();
     this.chronicle.length = 0;
   }
@@ -598,6 +677,12 @@ export class EcsWorld {
     this.citizenActivityTicks[idx] = 0;
     this.citizenWaterLevel[idx] = 0;
     this.citizenBenchId[idx] = -1;
+    const gene = ((params.rngSeed ^ ((idx + 1) * 2654435761)) >>> 0) || 1337;
+    this.citizenSkinGene[idx] = gene;
+    this.citizenAgeYears[idx] =
+      params.sexAge === SexAge.Child ? 7 + (gene % 6) : 19 + (gene % 38);
+    this.citizenIllness[idx] = IllnessId.None;
+    this.citizenImprisonedTicks[idx] = 0;
     this.citizenSpouseId[idx] = -1;
     this.citizenCoin[idx] = params.coin;
     this.citizenCarryType[idx] = 0;
@@ -1077,7 +1162,14 @@ export class EcsWorld {
       this.raiderY,
       this.raiderHealth,
       this.raiderState,
+      this.raiderImprisonedTicks,
       this.raiderRngState,
+      this.liveActive,
+      this.liveX,
+      this.liveY,
+      this.liveProdTicks,
+      this.fireActive,
+      this.fireTtl,
       this.cartActive,
       this.cartX,
       this.cartY,
@@ -1126,6 +1218,10 @@ export class EcsWorld {
       activityTicks: Array.from(this.citizenActivityTicks),
       waterLevel: Array.from(this.citizenWaterLevel),
       benchId: Array.from(this.citizenBenchId),
+      ageYears: Array.from(this.citizenAgeYears),
+      illness: Array.from(this.citizenIllness),
+      imprisonedTicks: Array.from(this.citizenImprisonedTicks),
+      skinGene: Array.from(this.citizenSkinGene),
       spouseId: Array.from(this.citizenSpouseId),
       coin: Array.from(this.citizenCoin),
       carryType: Array.from(this.citizenCarryType),
@@ -1197,6 +1293,13 @@ export class EcsWorld {
     else this.citizenWaterLevel.fill(0);
     if (d.benchId) this.citizenBenchId.set(d.benchId);
     else this.citizenBenchId.fill(-1);
+    if (d.ageYears) this.citizenAgeYears.set(d.ageYears);
+    else this.citizenAgeYears.fill(25);
+    if (d.illness) this.citizenIllness.set(d.illness);
+    else this.citizenIllness.fill(IllnessId.None);
+    if (d.imprisonedTicks) this.citizenImprisonedTicks.set(d.imprisonedTicks);
+    else this.citizenImprisonedTicks.fill(0);
+    if (d.skinGene) this.citizenSkinGene.set(d.skinGene);
     this.citizenSpouseId.set(d.spouseId);
     this.citizenCoin.set(d.coin);
     this.citizenCarryType.set(d.carryType);
@@ -1488,6 +1591,129 @@ export class EcsWorld {
     this.bldVariant.set(d.variant);
     this.bldStockQty.set(d.stockQty);
     this.bldOccupants.set(d.occupants);
+  }
+
+  spawnLivestock(params: {
+    name: string;
+    species: LivestockSpecies;
+    ownerId: number;
+    x: number;
+    y: number;
+    rngSeed: number;
+  }): number {
+    let idx = -1;
+    for (let i = 0; i < MAX_LIVESTOCK; i++) {
+      if ((this.liveActive[i] ?? 0) === 0) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -1) return -1;
+    this.liveActive[idx] = 1;
+    this.liveNames[idx] = params.name;
+    this.liveSpecies[idx] = params.species;
+    this.liveOwnerId[idx] = params.ownerId;
+    this.liveX[idx] = params.x;
+    this.liveY[idx] = params.y;
+    this.liveTargetX[idx] = params.x;
+    this.liveTargetY[idx] = params.y;
+    this.liveFacing[idx] = 1;
+    this.liveAnimPhase[idx] = 0;
+    this.liveProdTicks[idx] = 0;
+    this.liveRngState[idx] = params.rngSeed >>> 0 || 1;
+    if (idx >= this.livestockCount) this.livestockCount = idx + 1;
+    return idx;
+  }
+
+  spawnFire(x: number, y: number, intensity = 0.8, ttl = 280): number {
+    for (let i = 0; i < MAX_FIRES; i++) {
+      if ((this.fireActive[i] ?? 0) === 1) {
+        if (Math.hypot((this.fireX[i] ?? 0) - x, (this.fireY[i] ?? 0) - y) < 0.9) {
+          this.fireIntensity[i] = Math.min(1, Math.max(this.fireIntensity[i] ?? 0, intensity));
+          this.fireTtl[i] = Math.max(this.fireTtl[i] ?? 0, ttl);
+          return i;
+        }
+      }
+    }
+    for (let i = 0; i < MAX_FIRES; i++) {
+      if ((this.fireActive[i] ?? 0) === 0) {
+        this.fireActive[i] = 1;
+        this.fireX[i] = x;
+        this.fireY[i] = y;
+        this.fireIntensity[i] = Math.max(0.2, Math.min(1, intensity));
+        this.fireTtl[i] = ttl;
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  setFloorEdit(tx: number, ty: number, kind: FloorTileKind): void {
+    const key = `${tx},${ty}`;
+    if (kind === FloorTileKind.None) {
+      this.floorEditMap.delete(key);
+      return;
+    }
+    if (!this.floorEditMap.has(key) && this.floorEditMap.size >= MAX_FLOOR_EDITS) {
+      const oldest = this.floorEditMap.keys().next().value;
+      if (oldest !== undefined) this.floorEditMap.delete(oldest);
+    }
+    this.floorEditMap.set(key, kind);
+  }
+
+  serializeLivestock(): SerializedLivestock {
+    return {
+      count: this.livestockCount,
+      names: this.liveNames.slice(0, this.livestockCount),
+      active: Array.from(this.liveActive),
+      species: Array.from(this.liveSpecies),
+      ownerId: Array.from(this.liveOwnerId),
+      x: Array.from(this.liveX),
+      y: Array.from(this.liveY),
+      targetX: Array.from(this.liveTargetX),
+      targetY: Array.from(this.liveTargetY),
+      facing: Array.from(this.liveFacing),
+      animPhase: Array.from(this.liveAnimPhase),
+      prodTicks: Array.from(this.liveProdTicks),
+      rngState: Array.from(this.liveRngState),
+    };
+  }
+
+  deserializeLivestock(d: SerializedLivestock): void {
+    this.livestockCount = d.count;
+    this.liveNames.fill('');
+    d.names.forEach((n, i) => {
+      if (i < MAX_LIVESTOCK) this.liveNames[i] = n;
+    });
+    this.liveActive.set(d.active);
+    this.liveSpecies.set(d.species);
+    this.liveOwnerId.set(d.ownerId);
+    this.liveX.set(d.x);
+    this.liveY.set(d.y);
+    this.liveTargetX.set(d.targetX);
+    this.liveTargetY.set(d.targetY);
+    this.liveFacing.set(d.facing);
+    this.liveAnimPhase.set(d.animPhase);
+    this.liveProdTicks.set(d.prodTicks);
+    this.liveRngState.set(d.rngState);
+  }
+
+  serializeFires(): SerializedFires {
+    return {
+      active: Array.from(this.fireActive),
+      x: Array.from(this.fireX),
+      y: Array.from(this.fireY),
+      intensity: Array.from(this.fireIntensity),
+      ttl: Array.from(this.fireTtl),
+    };
+  }
+
+  deserializeFires(d: SerializedFires): void {
+    this.fireActive.set(d.active);
+    this.fireX.set(d.x);
+    this.fireY.set(d.y);
+    this.fireIntensity.set(d.intensity);
+    this.fireTtl.set(d.ttl);
   }
 
   serializeTheaters(): SerializedTheaters {

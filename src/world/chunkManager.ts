@@ -1,5 +1,6 @@
 import {
   CHUNK_SIZE,
+  FloorTileKind,
   MAX_CACHED_CHUNKS,
   PropKind,
   TileKind,
@@ -32,6 +33,7 @@ export class ChunkManager {
   readonly seed: number;
   private readonly chunks = new Map<string, WorldChunk>();
   private readonly depletedOverrides = new Map<string, { charges: number; regenTick: number }>();
+  private readonly floorOverrides = new Map<string, FloorTileKind>();
 
   constructor(seed: number) {
     this.seed = seed >>> 0;
@@ -40,6 +42,24 @@ export class ChunkManager {
   clear(): void {
     this.chunks.clear();
     this.depletedOverrides.clear();
+    this.floorOverrides.clear();
+  }
+
+  setFloorOverride(tx: number, ty: number, kind: FloorTileKind): void {
+    const key = `${tx},${ty}`;
+    if (kind === FloorTileKind.None) {
+      this.floorOverrides.delete(key);
+    } else {
+      this.floorOverrides.set(key, kind);
+    }
+  }
+
+  getFloorOverride(wx: number, wy: number): FloorTileKind {
+    return this.floorOverrides.get(`${Math.floor(wx)},${Math.floor(wy)}`) ?? FloorTileKind.None;
+  }
+
+  clearFloorOverrides(): void {
+    this.floorOverrides.clear();
   }
 
   serializeOverrides(): Array<[string, { charges: number; regenTick: number }]> {
@@ -193,14 +213,33 @@ export class ChunkManager {
     const ly = tileToLocal(ty);
     const chunk = this.getChunk(cx, cy, currentTick);
     const idx = ly * CHUNK_SIZE + lx;
+    const floorOv = this.floorOverrides.get(`${tx},${ty}`) ?? FloorTileKind.None;
+    let tile = (chunk.tiles[idx] ?? TileKind.Grass) as TileKind;
+    let elevation = chunk.elevation[idx] ?? 1;
+    if (floorOv !== FloorTileKind.None) {
+      if (floorOv === FloorTileKind.LavaChannel) {
+        tile = TileKind.Lava;
+      } else if (floorOv === FloorTileKind.SandDesert) {
+        tile = TileKind.Desert;
+      } else if (floorOv === FloorTileKind.MudPath) {
+        tile = TileKind.Mud;
+      } else if (floorOv === FloorTileKind.DirtSoil) {
+        tile = TileKind.Dirt;
+      } else if (floorOv === FloorTileKind.GrassTurf) {
+        tile = TileKind.Meadow;
+      } else {
+        tile = TileKind.StoneFloor;
+      }
+      elevation = Math.max(1, elevation);
+    }
     return {
       wx: tx,
       wy: ty,
-      tile: (chunk.tiles[idx] ?? TileKind.Grass) as TileKind,
-      elevation: chunk.elevation[idx] ?? 1,
-      shoreDist: chunk.shoreDist[idx] ?? 0,
-      prop: (chunk.props[idx] ?? PropKind.None) as PropKind,
-      charges: chunk.propCharges[idx] ?? 0,
+      tile,
+      elevation,
+      shoreDist: floorOv !== FloorTileKind.None ? 0 : (chunk.shoreDist[idx] ?? 0),
+      prop: floorOv !== FloorTileKind.None ? PropKind.None : ((chunk.props[idx] ?? PropKind.None) as PropKind),
+      charges: floorOv !== FloorTileKind.None ? 0 : (chunk.propCharges[idx] ?? 0),
     };
   }
 
@@ -209,6 +248,7 @@ export class ChunkManager {
     return (
       s.tile !== TileKind.DeepWater &&
       s.tile !== TileKind.ShallowWater &&
+      s.tile !== TileKind.Lava &&
       s.tile !== TileKind.Cliff
     );
   }
@@ -216,7 +256,13 @@ export class ChunkManager {
   isBuildable(wx: number, wy: number, currentTick = 0): boolean {
     const s = this.sampleTile(wx, wy, currentTick);
     return (
-      (s.tile === TileKind.Grass || s.tile === TileKind.Meadow || s.tile === TileKind.ForestFloor) &&
+      (s.tile === TileKind.Grass ||
+        s.tile === TileKind.Meadow ||
+        s.tile === TileKind.ForestFloor ||
+        s.tile === TileKind.Desert ||
+        s.tile === TileKind.Mud ||
+        s.tile === TileKind.Dirt ||
+        s.tile === TileKind.StoneFloor) &&
       s.elevation === 1 &&
       (s.prop === PropKind.None || s.prop === PropKind.Stump)
     );
@@ -225,6 +271,11 @@ export class ChunkManager {
   isWater(wx: number, wy: number, currentTick = 0): boolean {
     const s = this.sampleTile(wx, wy, currentTick);
     return s.tile === TileKind.DeepWater || s.tile === TileKind.ShallowWater;
+  }
+
+  isLava(wx: number, wy: number, currentTick = 0): boolean {
+    const s = this.sampleTile(wx, wy, currentTick);
+    return s.tile === TileKind.Lava;
   }
 
   isDeepWater(wx: number, wy: number, currentTick = 0): boolean {

@@ -1,4 +1,5 @@
 import {
+  BODY_BUILD_LABELS,
   BUILDING_LABELS,
   BuildingKind,
   CHOSEN_POWERS,
@@ -11,12 +12,18 @@ import {
   EmotionId,
   HELD_ITEM_LABELS,
   HOUSE_TIERS,
+  ILLNESS_LABELS,
   INTENTION_LABELS,
+  IllnessId,
+  LIFE_STAGE_LABELS,
+  LIVESTOCK_BENEFITS,
+  LIVESTOCK_LABELS,
   MAX_CHOSEN,
   PetSpecies,
   RELIGIONS,
   RESOURCES,
   ROLES,
+  SexAge,
   TOWNHALL_TIERS,
   WALL_TIERS,
   WATCHTOWER_TIERS,
@@ -219,7 +226,7 @@ export class InspectSheet {
         (mask, p, idx) => (snapshot.faith >= p.costFaith ? mask | (1 << idx) : mask),
         0,
       );
-      const sig = `c:${c.id}:${c.emotion}:${c.intention}:${c.activity}:${c.insideHome}:${c.coin}:${c.isChosen}:${c.heldItem}:${c.weapon}:${c.religion}:${snapshot.chosenIds.length}:${affordMask}:${c.recentMemories.length}`;
+      const sig = `c:${c.id}:${c.emotion}:${c.intention}:${c.activity}:${c.insideHome}:${c.coin}:${c.isChosen}:${c.heldItem}:${c.weapon}:${c.religion}:${c.ageYears}:${c.illness}:${c.imprisoned}:${c.health}:${snapshot.chosenIds.length}:${affordMask}:${c.recentMemories.length}`;
       if (sig === this.lastKey) {
         // Update live numbers in-place without destroying clickable DOM buttons
         const faithEl = this.bodyEl.querySelector('[data-k="faith-val"]');
@@ -285,17 +292,24 @@ export class InspectSheet {
               .join('')
           : '<li class="memory-item">Sin sucesos recientes destacados.</li>';
 
+      const sexTxt = c.sexAge === SexAge.Woman ? 'Mujer' : c.sexAge === SexAge.Child ? 'Menor' : 'Hombre';
+      const buildTxt = BODY_BUILD_LABELS[c.bodyBuild] ?? 'Atlético';
+      const stageTxt = LIFE_STAGE_LABELS[c.lifeStage] ?? 'Adulto';
+
       this.bodyEl.innerHTML = `
         <div class="sheet-header">
           <div class="sheet-title-wrap">
             <h2 class="sheet-title">${escapeHtml(c.name)}</h2>
             <div class="sheet-meta">
               <span class="tag">${ROLES[c.role]}</span>
-              ${c.isChosen ? '<span class="tag tag-caution">Elegido</span>' : ''}
+              <span class="tag">${sexTxt} · ${c.ageYears}a (${stageTxt}) · ${buildTxt}</span>
+              ${c.isChosen ? '<span class="tag tag-caution">Elegido Inmortal</span>' : ''}
+              ${c.illness !== IllnessId.None ? `<span class="tag tag-negative">${ILLNESS_LABELS[c.illness]}</span>` : ''}
+              ${c.imprisoned ? '<span class="tag tag-negative">Detenido</span>' : ''}
               ${c.insideHome ? '<span class="tag tag-positive">Durmiendo en casa</span>' : ''}
               <span class="${emotionTagClass(c.emotion)}">${EMOTIONS[c.emotion]}</span>
               <span class="tag">${RELIGIONS[c.religion]}</span>
-              <span class="mono-num">${c.coin} ${snapshot.currencySymbol}</span>
+              <span class="mono-num">HP ${c.health} · ${c.coin} ${snapshot.currencySymbol}</span>
             </div>
           </div>
           ${closeBtnHtml}
@@ -341,7 +355,7 @@ export class InspectSheet {
           ${closeBtnHtml}
         </div>
         <div class="sheet-meta">
-          ${r.state === 3 ? 'Huyendo hacia el monte.' : 'Acecha los puestos y graneros con antorcha y acero.'}
+          ${r.state === 4 ? 'Encerrado en el Centro de Retención bajo custodia de la guardia.' : r.state === 3 ? 'Huyendo hacia el monte.' : 'Acecha los puestos y graneros con antorcha y acero.'}
           ${r.lootQty > 0 ? ` · Botín: ${r.lootQty} ${RESOURCES[r.lootType] ?? ''}` : ''}
         </div>
       `;
@@ -475,6 +489,39 @@ export class InspectSheet {
           ${closeBtnHtml}
         </div>
         <div class="sheet-meta">${roleDesc}</div>
+      `;
+      this.chatSection.hidden = true;
+      this.bindBodyActions();
+      return;
+    }
+
+    if (this.target.kind === 'livestock') {
+      const l = snapshot.livestock.find((it) => it.id === this.target?.id);
+      if (!l) {
+        this.callbacks.onDismiss();
+        return;
+      }
+      const sig = `live:${l.id}:${l.species}:${l.ownerId}`;
+      if (sig === this.lastKey) return;
+      this.lastKey = sig;
+
+      const ownerName =
+        l.ownerId >= 0 ? snapshot.citizens.find((c) => c.id === l.ownerId)?.name ?? 'Corral comunal' : 'Corral comunal';
+      const speciesLabel = LIVESTOCK_LABELS[l.species] ?? 'Ganado';
+      const benefit = LIVESTOCK_BENEFITS[l.species] ?? 'Aporta víveres al reino.';
+
+      this.bodyEl.innerHTML = `
+        <div class="sheet-header">
+          <div class="sheet-title-wrap">
+            <h2 class="sheet-title">${escapeHtml(l.name)} · ${speciesLabel}</h2>
+            <div class="sheet-meta">
+              <span class="tag tag-positive">Ganado de granja</span>
+              <span>Dueño: ${escapeHtml(ownerName)}</span>
+            </div>
+          </div>
+          ${closeBtnHtml}
+        </div>
+        <div class="sheet-meta">${escapeHtml(benefit)}</div>
       `;
       this.chatSection.hidden = true;
       this.bindBodyActions();

@@ -11,7 +11,10 @@ export const MAX_CACHED_CHUNKS = 49;
 
 export const MAX_CITIZENS = 128;
 export const MAX_PETS = 32;
+export const MAX_LIVESTOCK = 36;
 export const MAX_WILDLIFE = 96;
+export const MAX_FIRES = 24;
+export const MAX_FLOOR_EDITS = 2048;
 export const MAX_TRIBES = 4;
 export const MAX_TRIBE_MEMBERS = 48;
 export const MAX_RAIDERS = 24;
@@ -141,6 +144,8 @@ export const WEAPONS = [
   'Espada',
   'Arco',
   'Báculo Sagrado',
+  'Pistola',
+  'Rifle',
 ] as const;
 export type WeaponName = (typeof WEAPONS)[number];
 
@@ -151,6 +156,8 @@ export const enum WeaponId {
   Sword = 3,
   Bow = 4,
   SacredStaff = 5,
+  Pistol = 6,
+  Rifle = 7,
 }
 
 export const enum HeldItemKind {
@@ -174,6 +181,8 @@ export const enum HeldItemKind {
   WaterBucket = 17,
   FuelCan = 18,
   WineGoblet = 19,
+  Pistol = 20,
+  Rifle = 21,
 }
 
 export const HELD_ITEM_LABELS: Record<HeldItemKind, string> = {
@@ -197,6 +206,8 @@ export const HELD_ITEM_LABELS: Record<HeldItemKind, string> = {
   [HeldItemKind.WaterBucket]: 'Cubo de agua',
   [HeldItemKind.FuelCan]: 'Bidón de gasolina',
   [HeldItemKind.WineGoblet]: 'Copa de vino',
+  [HeldItemKind.Pistol]: 'Pistola de guardia',
+  [HeldItemKind.Rifle]: 'Rifle de frontera',
 };
 
 export const enum CitizenActivity {
@@ -351,6 +362,84 @@ export const enum WildlifeSpecies {
   Wolf = 2,
 }
 
+export const enum LivestockSpecies {
+  Hen = 0,
+  Rooster = 1,
+  Cow = 2,
+  Sheep = 3,
+  Pig = 4,
+}
+
+export const LIVESTOCK_LABELS: Record<LivestockSpecies, string> = {
+  [LivestockSpecies.Hen]: 'Gallina',
+  [LivestockSpecies.Rooster]: 'Gallo',
+  [LivestockSpecies.Cow]: 'Vaca',
+  [LivestockSpecies.Sheep]: 'Oveja',
+  [LivestockSpecies.Pig]: 'Cerdo',
+};
+
+export const LIVESTOCK_BENEFITS: Record<LivestockSpecies, string> = {
+  [LivestockSpecies.Hen]: 'Pone huevos frescos que nutren la despensa comunal.',
+  [LivestockSpecies.Rooster]: 'Canta al alba y duplica la puesta de las gallinas cercanas.',
+  [LivestockSpecies.Cow]: 'Produce leche diaria y fortalece la salud de la aldea.',
+  [LivestockSpecies.Sheep]: 'Aporta lana y pieles cálidas para el invierno y el comercio.',
+  [LivestockSpecies.Pig]: 'Abona las granjas cercanas y rinde carne abundante.',
+};
+
+export const enum IllnessId {
+  None = 0,
+  Fever = 1,
+  ValleyCough = 2,
+  Wounded = 3,
+}
+
+export const ILLNESS_LABELS: Record<IllnessId, string> = {
+  [IllnessId.None]: 'Sano',
+  [IllnessId.Fever]: 'Fiebre del valle',
+  [IllnessId.ValleyCough]: 'Tos húmeda',
+  [IllnessId.Wounded]: 'Herido',
+};
+
+export const enum BodyBuild {
+  Slim = 0,
+  Athletic = 1,
+  Sturdy = 2,
+  Tall = 3,
+  Short = 4,
+}
+
+export const BODY_BUILD_LABELS: Record<BodyBuild, string> = {
+  [BodyBuild.Slim]: 'Delgado',
+  [BodyBuild.Athletic]: 'Atlético',
+  [BodyBuild.Sturdy]: 'Corpulento',
+  [BodyBuild.Tall]: 'Alto',
+  [BodyBuild.Short]: 'Bajo',
+};
+
+export const enum LifeStage {
+  Child = 0,
+  Youth = 1,
+  Adult = 2,
+  MiddleAged = 3,
+  Elder = 4,
+}
+
+export const LIFE_STAGE_LABELS: Record<LifeStage, string> = {
+  [LifeStage.Child]: 'Niño',
+  [LifeStage.Youth]: 'Joven',
+  [LifeStage.Adult]: 'Adulto',
+  [LifeStage.MiddleAged]: 'Edad media',
+  [LifeStage.Elder]: 'Anciano',
+};
+
+export function ageYearsToLifeStage(ageYears: number): LifeStage {
+  if (ageYears < 15) return LifeStage.Child;
+  if (ageYears < 27) return LifeStage.Youth;
+  if (ageYears < 46) return LifeStage.Adult;
+  if (ageYears < 64) return LifeStage.MiddleAged;
+  return LifeStage.Elder;
+}
+
 export const enum BuildingKind {
   TownHall = 0,
   Granary = 1,
@@ -376,6 +465,10 @@ export const enum BuildingKind {
   Headquarters = 21,
   TradeHall = 22,
   Bench = 23,
+  Hospital = 24,
+  Prison = 25,
+  MiniFence = 26,
+  MiniGate = 27,
 }
 
 export const BUILDING_LABELS: Record<BuildingKind, string> = {
@@ -403,6 +496,10 @@ export const BUILDING_LABELS: Record<BuildingKind, string> = {
   [BuildingKind.Headquarters]: 'Cuartel General',
   [BuildingKind.TradeHall]: 'Lonja de Trueque',
   [BuildingKind.Bench]: 'Banco de Madera',
+  [BuildingKind.Hospital]: 'Hospital del Valle',
+  [BuildingKind.Prison]: 'Centro de Retención',
+  [BuildingKind.MiniFence]: 'Valla de Corral',
+  [BuildingKind.MiniGate]: 'Puertita de Corral',
 };
 
 export const TOWNHALL_TIERS: readonly {
@@ -517,6 +614,23 @@ export type ArchitectTool =
   | 'build_hq'
   | 'build_tradehall'
   | 'build_bench'
+  | 'build_hospital'
+  | 'build_prison'
+  | 'build_mini_fence'
+  | 'build_mini_gate'
+  | 'spawn_hen'
+  | 'spawn_rooster'
+  | 'spawn_cow'
+  | 'spawn_sheep'
+  | 'spawn_pig'
+  | 'floor_wood'
+  | 'floor_stone'
+  | 'floor_grass'
+  | 'floor_dirt'
+  | 'floor_mud'
+  | 'floor_sand'
+  | 'floor_lava'
+  | 'floor_clear'
   | 'sculpt_flatten'
   | 'sculpt_raise'
   | 'sculpt_lower'
@@ -579,7 +693,56 @@ export const enum TileKind {
   ForestFloor = 5,
   Highland = 6,
   Cliff = 7,
+  Desert = 8,
+  Mud = 9,
+  StoneFloor = 10,
+  Dirt = 11,
+  VolcanicRock = 12,
+  Lava = 13,
+  Waterfall = 14,
 }
+
+export const enum FloorTileKind {
+  None = 0,
+  WoodDeck = 1,
+  StonePaving = 2,
+  GrassTurf = 3,
+  DirtSoil = 4,
+  MudPath = 5,
+  SandDesert = 6,
+  LavaChannel = 7,
+}
+
+export const FLOOR_TILE_LABELS: Record<FloorTileKind, string> = {
+  [FloorTileKind.None]: 'Terreno natural',
+  [FloorTileKind.WoodDeck]: 'Entablado de Madera',
+  [FloorTileKind.StonePaving]: 'Empedrado de Piedra',
+  [FloorTileKind.GrassTurf]: 'Pasto Verde',
+  [FloorTileKind.DirtSoil]: 'Tierra Fértil',
+  [FloorTileKind.MudPath]: 'Barro y Arcilla',
+  [FloorTileKind.SandDesert]: 'Arena Dorada',
+  [FloorTileKind.LavaChannel]: 'Canal de Lava',
+};
+
+export const enum RegionBiome {
+  Meadow = 0,
+  Forest = 1,
+  Desert = 2,
+  Mudland = 3,
+  StonePlateau = 4,
+  FertileDirt = 5,
+  Volcanic = 6,
+}
+
+export const REGION_BIOME_LABELS: Record<RegionBiome, string> = {
+  [RegionBiome.Meadow]: 'Pradera Viva',
+  [RegionBiome.Forest]: 'Bosque Ancestral',
+  [RegionBiome.Desert]: 'Desierto Dorado',
+  [RegionBiome.Mudland]: 'Vega de Barro',
+  [RegionBiome.StonePlateau]: 'Meseta de Piedra',
+  [RegionBiome.FertileDirt]: 'Tierra Fértil',
+  [RegionBiome.Volcanic]: 'Caldera Volcánica',
+};
 
 export const enum PropKind {
   None = 0,

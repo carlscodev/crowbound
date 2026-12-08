@@ -4,6 +4,7 @@ import type { WorldSnapshot } from '../core/types.ts';
 export interface HudCallbacks {
   onCycleSpeed: () => void;
   onRecenter: () => void;
+  onToggleSpaceOrbit: () => void;
   onToggleBuildDock: () => void;
   onToggleKingdomDrawer: () => void;
 }
@@ -22,6 +23,7 @@ export class HudController {
   private readonly popover: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
   private readonly recenterBtn: HTMLButtonElement;
+  private readonly spaceBtn: HTMLButtonElement;
   private readonly buildBtn: HTMLButtonElement;
   private readonly kingdomBtn: HTMLButtonElement;
 
@@ -106,6 +108,20 @@ export class HudController {
       </svg>
     `;
 
+    // Bottom-Left Orbital Planet / JordGlob Space View Toggle (48 x 48 px)
+    this.spaceBtn = document.createElement('button');
+    this.spaceBtn.type = 'button';
+    this.spaceBtn.className = 'hud-corner-btn hud-corner-space';
+    this.spaceBtn.setAttribute('aria-label', 'Vista espacial del planeta');
+    this.spaceBtn.title = 'Órbita Espacial';
+    this.spaceBtn.innerHTML = `
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <circle cx="12" cy="12" r="9"/>
+        <ellipse cx="12" cy="12" rx="4" ry="9"/>
+        <path d="M3.6 9h16.8M3.6 15h16.8"/>
+      </svg>
+    `;
+
     // Bottom-Right Architect Build/Sculpt Toggle (48 x 48 px, tucked beside Reino)
     this.buildBtn = document.createElement('button');
     this.buildBtn.type = 'button';
@@ -136,7 +152,7 @@ export class HudController {
     this.toastEl.setAttribute('role', 'status');
     this.toastEl.setAttribute('aria-live', 'polite');
 
-    root.append(this.topBar, this.toastEl, this.popover, this.recenterBtn, this.buildBtn, this.kingdomBtn);
+    root.append(this.topBar, this.toastEl, this.popover, this.recenterBtn, this.spaceBtn, this.buildBtn, this.kingdomBtn);
 
     this.popVal = this.leftCapsule.querySelector('[data-k="pop"]') as HTMLSpanElement;
     this.foodVal = this.leftCapsule.querySelector('[data-k="food"]') as HTMLSpanElement;
@@ -157,6 +173,7 @@ export class HudController {
 
     this.speedBtn.addEventListener('click', () => callbacks.onCycleSpeed());
     this.recenterBtn.addEventListener('click', () => callbacks.onRecenter());
+    this.spaceBtn.addEventListener('click', () => callbacks.onToggleSpaceOrbit());
     this.buildBtn.addEventListener('click', () => {
       this.closePopover();
       callbacks.onToggleBuildDock();
@@ -169,6 +186,10 @@ export class HudController {
 
   setBuildActive(active: boolean): void {
     this.buildBtn.classList.toggle('is-active', active);
+  }
+
+  setSpaceActive(active: boolean): void {
+    this.spaceBtn.classList.toggle('is-active', active);
   }
 
   closePopover(): void {
@@ -191,15 +212,20 @@ export class HudController {
     this.woodVal.textContent = String(woodTotal);
     this.coinVal.textContent = String(coinTotal);
 
-    this.clockVal.textContent = `D${snapshot.day} ${formatClock(snapshot.dayTime)}`;
+    const cal = snapshot.calendar;
+    this.clockVal.textContent = cal
+      ? `${cal.weekdayName} ${cal.dayOfMonth} ${cal.monthName} · ${cal.clockText}`
+      : `D${snapshot.day} ${formatClock(snapshot.dayTime)}`;
     const seasonName = SEASON_LABELS[snapshot.season] ?? 'Primavera';
+    const yearTag = cal ? `A${cal.year} · ` : '';
     const weatherSuffix =
       snapshot.weather === WeatherKind.Rain || snapshot.weather === WeatherKind.Storm
         ? ` · ${WEATHER_LABELS[snapshot.weather]}`
         : '';
     const holidaySuffix = snapshot.isHoliday ? ' · Fiesta' : '';
     const powerSuffix = snapshot.powerGridOnline ? ' · Luz ON' : '';
-    this.seasonVal.textContent = `${seasonName}${weatherSuffix}${holidaySuffix}${powerSuffix}`;
+    const offlineSuffix = typeof navigator !== 'undefined' && navigator.onLine === false ? ' · Offline' : '';
+    this.seasonVal.textContent = `${yearTag}${seasonName}${weatherSuffix}${holidaySuffix}${powerSuffix}${offlineSuffix}`;
 
     const speedLabel = snapshot.speed === 0 ? 'Pausa' : `${snapshot.speed}x`;
     this.speedBtn.textContent = speedLabel;
@@ -221,7 +247,9 @@ export class HudController {
     if (this.popoverOpen) {
       this.popTitle.textContent = snapshot.settlementName;
       const gridTxt = snapshot.powerGridOnline ? `Luz ${snapshot.powerFuelPct}%` : 'Luz OFF';
-      this.popSub.textContent = `Barrio ${snapshot.wardLevel} · ${snapshot.currencyValue.toFixed(2)} ${snapshot.currencySymbol} · ${gridTxt}`;
+      const healthTxt = snapshot.sickCount > 0 ? ` · ${snapshot.sickCount} enferm.` : '';
+      const jailTxt = snapshot.prisonerCount > 0 ? ` · ${snapshot.prisonerCount} presos` : '';
+      this.popSub.textContent = `Barrio ${snapshot.wardLevel} · ${snapshot.currencyValue.toFixed(2)} ${snapshot.currencySymbol} · ${gridTxt}${healthTxt}${jailTxt}`;
       this.popGrid.innerHTML = RESOURCES.map((name, idx) => {
         const val = snapshot.totalStock[idx] ?? 0;
         return `<div class="res-cell"><span class="res-cell-name">${name}</span><span class="mono-num">${val}</span></div>`;
@@ -237,6 +265,7 @@ export class HudController {
       this.leftCapsule.getBoundingClientRect(),
       this.rightCapsule.getBoundingClientRect(),
       this.recenterBtn.getBoundingClientRect(),
+      this.spaceBtn.getBoundingClientRect(),
       this.buildBtn.getBoundingClientRect(),
       this.kingdomBtn.getBoundingClientRect(),
     ];

@@ -619,6 +619,93 @@ function buildElectricLamp(): THREE.BufferGeometry {
   ]);
 }
 
+function buildHospital(): THREE.BufferGeometry {
+  // Whitewashed stone Hospital del Valle with prominent Red Cross emblem, teal gable roof & herb boxes!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(2.44, 0.24, 1.98), color: 0x86827b, position: [0, 0.12, 0] },
+    { geometry: new THREE.BoxGeometry(2.24, 1.24, 1.76), color: 0xf4efe4, position: [0, 0.86, 0] },
+    { geometry: new THREE.BoxGeometry(2.32, 0.10, 1.84), color: 0x5c4734, position: [0, 1.48, 0] },
+    // Clean oak double door + stone steps
+    { geometry: new THREE.BoxGeometry(0.56, 0.78, 0.12), color: 0x6f4d2e, position: [0, 0.64, 0.88] },
+    { geometry: new THREE.BoxGeometry(0.86, 0.12, 0.34), color: 0xa29d94, position: [0, 0.08, 1.06] },
+    // Bold Crimson Red Cross Medical Sign mounted on front & roof dormer!
+    { geometry: new THREE.BoxGeometry(0.42, 0.14, 0.08), color: 0xd93636, position: [0, 1.24, 0.91] },
+    { geometry: new THREE.BoxGeometry(0.14, 0.42, 0.08), color: 0xd93636, position: [0, 1.24, 0.91] },
+    { geometry: new THREE.BoxGeometry(0.52, 0.16, 0.10), color: 0xd93636, position: [0, 1.92, 0.94] },
+    { geometry: new THREE.BoxGeometry(0.16, 0.52, 0.10), color: 0xd93636, position: [0, 1.92, 0.94] },
+    // Twin bright ward windows + medicinal herb boxes
+    { geometry: new THREE.BoxGeometry(0.36, 0.36, 0.08), color: 0x587d8a, position: [-0.66, 0.90, 0.88] },
+    { geometry: new THREE.BoxGeometry(0.36, 0.36, 0.08), color: 0x587d8a, position: [0.66, 0.90, 0.88] },
+    { geometry: new THREE.BoxGeometry(0.44, 0.14, 0.16), color: 0x66492d, position: [-0.66, 0.66, 0.94] },
+    { geometry: new THREE.BoxGeometry(0.36, 0.10, 0.10), color: 0x4f9952, position: [-0.66, 0.76, 0.94] },
+    { geometry: new THREE.BoxGeometry(0.44, 0.14, 0.16), color: 0x66492d, position: [0.66, 0.66, 0.94] },
+    { geometry: new THREE.BoxGeometry(0.36, 0.10, 0.10), color: 0x4f9952, position: [0.66, 0.76, 0.94] },
+  ];
+  parts.push(...createGableRoofParts(2.48, 1.94, 1.52, 0.92, 0x3b7a75, 0x4b3826, 0xf2ece0));
+  return mergeColoredGeometries(parts);
+}
+
+function buildPrison(): THREE.BufferGeometry {
+  // Fortified Stone Centro de Retención with dark iron-barred jail windows & heavy iron door!
+  const parts: ColoredPart[] = [
+    { geometry: new THREE.BoxGeometry(2.38, 0.24, 1.96), color: 0x52555c, position: [0, 0.12, 0] },
+    { geometry: new THREE.BoxGeometry(2.16, 1.36, 1.72), color: 0x676b73, position: [0, 0.92, 0] },
+    { geometry: new THREE.BoxGeometry(2.28, 0.16, 1.84), color: 0x494d54, position: [0, 1.66, 0] },
+    // Heavy iron-bound cellhouse door
+    { geometry: new THREE.BoxGeometry(0.56, 0.88, 0.14), color: 0x2a2f38, position: [0, 0.68, 0.87] },
+    { geometry: new THREE.BoxGeometry(0.62, 0.10, 0.16), color: 0x1b1f26, position: [0, 1.12, 0.88] },
+    // Recessed dark cell windows + vertical iron prison bars!
+    { geometry: new THREE.BoxGeometry(0.42, 0.40, 0.08), color: 0x181b20, position: [-0.66, 0.96, 0.86] },
+    { geometry: new THREE.BoxGeometry(0.42, 0.40, 0.08), color: 0x181b20, position: [0.66, 0.96, 0.86] },
+    // Corner stone guard pilasters + iron-bar roof lantern
+    { geometry: new THREE.BoxGeometry(0.32, 1.82, 0.32), color: 0x545860, position: [-1.02, 0.96, 0.78] },
+    { geometry: new THREE.BoxGeometry(0.32, 1.82, 0.32), color: 0x545860, position: [1.02, 0.96, 0.78] },
+    { geometry: new THREE.BoxGeometry(0.32, 1.82, 0.32), color: 0x545860, position: [-1.02, 0.96, -0.78] },
+    { geometry: new THREE.BoxGeometry(0.32, 1.82, 0.32), color: 0x545860, position: [1.02, 0.96, -0.78] },
+    { geometry: new THREE.BoxGeometry(0.66, 0.42, 0.66), color: 0x5d6169, position: [0, 1.94, 0] },
+    { geometry: new THREE.BoxGeometry(0.76, 0.10, 0.76), color: 0x2f343c, position: [0, 2.18, 0] },
+  ];
+  for (const wx of [-0.66, 0.66]) {
+    for (const bx of [-0.12, 0, 0.12]) {
+      parts.push({ geometry: new THREE.BoxGeometry(0.04, 0.42, 0.06), color: 0x9ca6b3, position: [wx + bx, 0.96, 0.89] });
+    }
+  }
+  for (const mx of [-0.52, 0, 0.52]) {
+    parts.push({ geometry: new THREE.BoxGeometry(0.24, 0.20, 0.16), color: 0x7a7e87, position: [mx, 1.82, 0.84] });
+    parts.push({ geometry: new THREE.BoxGeometry(0.24, 0.20, 0.16), color: 0x7a7e87, position: [mx, 1.82, -0.84] });
+  }
+  return mergeColoredGeometries(parts);
+}
+
+function buildMiniFencePostGeo(): THREE.BufferGeometry {
+  // Waist-high rustic wooden livestock corral post!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.14, 0.58, 0.14), color: 0x7c5835, position: [0, 0.29, 0] },
+    { geometry: new THREE.BoxGeometry(0.17, 0.06, 0.17), color: 0x9b7248, position: [0, 0.59, 0] },
+  ]);
+}
+
+function buildMiniFenceSpanGeo(): THREE.BufferGeometry {
+  // Twin horizontal corral wooden rails connecting cleanly from (0,0) to (+1,0)!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(1.02, 0.08, 0.07), color: 0x8f6740, position: [0.5, 0.46, 0] },
+    { geometry: new THREE.BoxGeometry(1.02, 0.08, 0.07), color: 0x7d5734, position: [0.5, 0.22, 0] },
+    { geometry: new THREE.BoxGeometry(0.08, 0.52, 0.08), color: 0x75512f, position: [0.5, 0.26, 0] },
+  ]);
+}
+
+function buildMiniGateGeo(): THREE.BufferGeometry {
+  // Miniature rustic hinged wooden corral gate with iron latch!
+  return mergeColoredGeometries([
+    { geometry: new THREE.BoxGeometry(0.14, 0.64, 0.14), color: 0x6b4a2b, position: [-0.46, 0.32, 0] },
+    { geometry: new THREE.BoxGeometry(0.14, 0.64, 0.14), color: 0x6b4a2b, position: [0.46, 0.32, 0] },
+    { geometry: new THREE.BoxGeometry(0.84, 0.07, 0.06), color: 0xb08350, position: [0, 0.48, 0.03], rotation: [0, 0.18, 0] },
+    { geometry: new THREE.BoxGeometry(0.84, 0.07, 0.06), color: 0x9e7142, position: [0, 0.22, 0.03], rotation: [0, 0.18, 0] },
+    { geometry: new THREE.BoxGeometry(0.07, 0.38, 0.06), color: 0xb08350, position: [0, 0.35, 0.03], rotation: [0, 0.18, 0.65] },
+    { geometry: new THREE.BoxGeometry(0.10, 0.08, 0.08), color: 0x3b424c, position: [0.36, 0.42, 0.06] },
+  ]);
+}
+
 function buildHeadquarters(): THREE.BufferGeometry {
   // Fortified Stone Cuartel General with battlements, double gates, crimson-gold standards & weapon rack!
   const parts: ColoredPart[] = [
@@ -1282,6 +1369,11 @@ export class WorldArchitecture3D {
       powerPlant: buildPowerPlant(),
       electricLamp: buildElectricLamp(),
       headquarters: buildHeadquarters(),
+      hospital: buildHospital(),
+      prison: buildPrison(),
+      miniFencePost: buildMiniFencePostGeo(),
+      miniFenceSpan: buildMiniFenceSpanGeo(),
+      miniGate: buildMiniGateGeo(),
       tradeHall: buildTradeHall(),
       bench: buildBench(),
       stockCrate: buildStockpileCrate(),
@@ -1373,6 +1465,7 @@ export class WorldArchitecture3D {
 
       // Index all wall & gate cells on exact integer grid for continuous zero-gap curtain wall joining!
       const wallGrid = new Map<string, { kind: BuildingKind; tierIdx: number; x: number; y: number }>();
+      const miniFenceGrid = new Set<string>();
       for (const b of snapshot.buildings) {
         if (b.kind === BuildingKind.Palisade || b.kind === BuildingKind.Gate) {
           const gx = Math.round(b.x);
@@ -1383,6 +1476,8 @@ export class WorldArchitecture3D {
             x: gx,
             y: gz,
           });
+        } else if (b.kind === BuildingKind.MiniFence || b.kind === BuildingKind.MiniGate) {
+          miniFenceGrid.add(`${Math.round(b.x)},${Math.round(b.y)}`);
         }
       }
 
@@ -1515,6 +1610,29 @@ export class WorldArchitecture3D {
           pushGeo(this.templates.electricLamp, b.x, gy, b.y, 0);
         } else if (b.kind === BuildingKind.Headquarters) {
           pushGeo(this.templates.headquarters, b.x, gy, b.y, 0);
+        } else if (b.kind === BuildingKind.Hospital) {
+          pushGeo(this.templates.hospital, b.x, gy, b.y, 0);
+        } else if (b.kind === BuildingKind.Prison) {
+          pushGeo(this.templates.prison, b.x, gy, b.y, 0);
+        } else if (b.kind === BuildingKind.MiniFence) {
+          const gx = Math.round(b.x);
+          const gz = Math.round(b.y);
+          pushGeo(this.templates.miniFencePost, gx, gy, gz, 0);
+          if (miniFenceGrid.has(`${gx + 1},${gz}`)) {
+            const spanY = Math.min(gy, heightSampler(gx + 1, gz));
+            pushGeo(this.templates.miniFenceSpan, gx, spanY, gz, 0);
+          }
+          if (miniFenceGrid.has(`${gx},${gz + 1}`)) {
+            const spanY = Math.min(gy, heightSampler(gx, gz + 1));
+            pushGeo(this.templates.miniFenceSpan, gx, spanY, gz, -Math.PI * 0.5);
+          }
+        } else if (b.kind === BuildingKind.MiniGate) {
+          const gx = Math.round(b.x);
+          const gz = Math.round(b.y);
+          const hasNS = miniFenceGrid.has(`${gx},${gz - 1}`) || miniFenceGrid.has(`${gx},${gz + 1}`);
+          const hasEW = miniFenceGrid.has(`${gx - 1},${gz}`) || miniFenceGrid.has(`${gx + 1},${gz}`);
+          const rotGate = hasNS && !hasEW ? Math.PI * 0.5 : 0;
+          pushGeo(this.templates.miniGate, gx, gy, gz, rotGate);
         } else if (b.kind === BuildingKind.TradeHall) {
           pushGeo(this.templates.tradeHall, b.x, gy, b.y, 0);
         } else if (b.kind === BuildingKind.Bench) {
@@ -1603,7 +1721,11 @@ export class WorldArchitecture3D {
           DUMMY.updateMatrix();
           this.windowGlowMesh.setMatrixAt(winCount++, DUMMY.matrix);
         } else if (
-          (b.kind === BuildingKind.Headquarters || b.kind === BuildingKind.TradeHall || b.kind === BuildingKind.PowerPlant) &&
+          (b.kind === BuildingKind.Headquarters ||
+            b.kind === BuildingKind.TradeHall ||
+            b.kind === BuildingKind.PowerPlant ||
+            b.kind === BuildingKind.Hospital ||
+            b.kind === BuildingKind.Prison) &&
           (nightLanternStrength > 0.04 || snapshot.powerGridOnline) &&
           winCount < 64
         ) {

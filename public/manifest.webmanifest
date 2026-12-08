@@ -1,0 +1,19 @@
+{
+  "name": "Valdecuervo — Reino Vivo 3D",
+  "short_name": "Valdecuervo",
+  "description": "Colonia voxel 3D viva con zoom planetario al espacio, economía real y juego sin internet.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e141b",
+  "theme_color": "#0e141b",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='26' fill='%23101822'/%3E%3Cpath d='M64 18L24 38v28c0 24 18 41 40 48 22-7 40-24 40-48V38L64 18z' fill='none' stroke='%23e8c468' stroke-width='8'/%3E%3Ccircle cx='64' cy='60' r='16' fill='%2356a868'/%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

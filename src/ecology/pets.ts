@@ -10,6 +10,7 @@ import {
 import { mulberryStep } from '../core/rng.ts';
 import type { AudioCue } from '../core/types.ts';
 import type { EcsWorld } from '../simulation/ecs.ts';
+import { computeWallAwareWaypoint } from '../simulation/navigation.ts';
 import type { ChunkManager } from '../world/chunkManager.ts';
 
 function nextPetRand(arr: Uint32Array, idx: number): number {
@@ -177,11 +178,16 @@ export function stepPetsEcology(
       }
     }
 
-    // Move pet smoothly
-    const tx = ecs.petTargetX[p] ?? px;
-    const ty = ecs.petTargetY[p] ?? py;
-    const dx = tx - px;
-    const dy = ty - py;
+    // Move pet smoothly using smart wall/gate router (never gets stuck staring at walls!)
+    const rawTx = ecs.petTargetX[p] ?? px;
+    const rawTy = ecs.petTargetY[p] ?? py;
+    const routed = computeWallAwareWaypoint(ecs, px, py, rawTx, rawTy, {
+      allowGates: true,
+      allowMiniGates: true,
+      blockedByMiniFence: true,
+    });
+    const dx = routed.wx - px;
+    const dy = routed.wy - py;
     const dist = Math.hypot(dx, dy);
     if (dist > 0.12) {
       const speed = species === PetSpecies.Dog ? (alert > 0 ? 2.8 : 2.1) : 1.45;

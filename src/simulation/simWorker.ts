@@ -1,4 +1,4 @@
-import { SIM_HZ, SNAPSHOT_INTERVAL_TICKS } from '../core/constants.ts';
+import { LivestockSpecies, SIM_HZ, SNAPSHOT_INTERVAL_TICKS } from '../core/constants.ts';
 import type { WorkerInMessage, WorkerOutMessage } from '../core/types.ts';
 import { SimEngine } from './simEngine.ts';
 
@@ -177,6 +177,22 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
       case 'sculptTerrain': {
         if (!engine) break;
         engine.sculptTerrain(msg.mode, msg.worldX, msg.worldY, msg.radius);
+        sendSnapshot();
+        break;
+      }
+      case 'paintFloor': {
+        if (!engine) break;
+        engine.paintFloor(msg.floorKind, msg.worldX, msg.worldY, msg.radius ?? 0);
+        sendSnapshot();
+        break;
+      }
+      case 'spawnLivestock': {
+        if (!engine) break;
+        engine.spawnPlayerLivestock(
+          msg.species ?? LivestockSpecies.Hen,
+          msg.worldX ?? engine.settlementX,
+          msg.worldY ?? engine.settlementY,
+        );
         sendSnapshot();
         break;
       }

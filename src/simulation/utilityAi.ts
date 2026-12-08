@@ -4,6 +4,7 @@ import {
   EmotionId,
   HOUSE_TIERS,
   HeldItemKind,
+  IllnessId,
   IntentionId,
   MAX_THEATER_EVENTS,
   MemoryKind,
@@ -25,7 +26,9 @@ import type { MarketSystem } from '../economy/market.ts';
 import type { ChunkManager } from '../world/chunkManager.ts';
 import type { SpatialGrid } from '../world/spatialGrid.ts';
 import type { EcsWorld } from './ecs.ts';
+import { findNearestActiveFire } from './fireSystem.ts';
 import { advanceBuildingConstruction, tryStartCitizenHouse } from './housing.ts';
+import { computeWallAwareWaypoint } from './navigation.ts';
 
 const TREE_PROPS: readonly PropKind[] = [PropKind.OakTree, PropKind.PineTree, PropKind.BirchTree];
 const STONE_PROPS: readonly PropKind[] = [PropKind.RockOutcrop];
@@ -227,6 +230,10 @@ function weaponToHeldItem(weapon: WeaponId): HeldItemKind {
       return HeldItemKind.Bow;
     case WeaponId.SacredStaff:
       return HeldItemKind.SacredStaff;
+    case WeaponId.Pistol:
+      return HeldItemKind.Pistol;
+    case WeaponId.Rifle:
+      return HeldItemKind.Rifle;
     default:
       return HeldItemKind.None;
   }
@@ -553,12 +560,74 @@ export function stepCitizensSimulation(
   const powerPlantPos = findBuildingByKind(ecs, BuildingKind.PowerPlant, -9999, -9999);
   const tradeHallPos = findBuildingByKind(ecs, BuildingKind.TradeHall, -9999, -9999);
   const hqPos = findBuildingByKind(ecs, BuildingKind.Headquarters, -9999, -9999);
+  const hospitalPos = findBuildingByKind(ecs, BuildingKind.Hospital, -9999, -9999);
 
   for (let c = 0; c < ecs.citizenCount; c++) {
     if ((ecs.citizenActive[c] ?? 0) === 0) continue;
 
     let cx = ecs.citizenX[c] ?? 0;
     let cy = ecs.citizenY[c] ?? 0;
+    const isChosenCitizen = (ecs.citizenChosen[c] ?? 0) === 1;
+
+    // 0a. Mortality, Natural Aging, Illness & Chosen Immortality (ONLY the 2 Chosen Ones are immortal!)
+    if ((ecs.citizenImprisonedTicks[c] ?? 0) > 0) {
+      ecs.citizenImprisonedTicks[c] = Math.max(0, (ecs.citizenImprisonedTicks[c] ?? 0) - 1);
+      ecs.citizenVx[c] = 0;
+      ecs.citizenVy[c] = 0;
+      ecs.citizenEmotion[c] = EmotionId.Triste;
+      continue;
+    }
+
+    if ((tick + c * 17) % 1400 === 700) {
+      const nextAge = Math.min(96, (ecs.citizenAgeYears[c] ?? 24) + 1);
+      ecs.citizenAgeYears[c] = nextAge;
+      if ((ecs.citizenSexAge[c] ?? 0) === SexAge.Child && nextAge >= 15) {
+        const gene = ecs.citizenSkinGene[c] ?? c;
+        ecs.citizenSexAge[c] = gene % 2 === 0 ? SexAge.Man : SexAge.Woman;
+        ecs.citizenRole[c] = RoleId.Recolector;
+        ecs.addChronicle(tick, day, `${ecs.citizenNames[c] ?? 'Un joven'} alcanza la mayoría de edad en la aldea.`, 'positive');
+      }
+    }
+
+    if (isChosenCitizen) {
+      ecs.citizenIllness[c] = IllnessId.None;
+      ecs.citizenHealth[c] = Math.max(40, ecs.citizenHealth[c] ?? 100);
+    } else {
+      // Non-chosen citizens can catch Fever/Cough if freezing or malnourished
+      if (
+        (ecs.citizenIllness[c] ?? IllnessId.None) === IllnessId.None &&
+        (tick + c * 31) % 900 === 450 &&
+        ((ecs.needWarmth[c] ?? 80) < 34 || (ecs.needHunger[c] ?? 80) < 24)
+      ) {
+        if (nextCitizenRand(ecs, c) < 0.16) {
+          ecs.citizenIllness[c] = (ecs.needWarmth[c] ?? 80) < 34 ? IllnessId.ValleyCough : IllnessId.Fever;
+          ecs.addChronicle(tick, day, `${ecs.citizenNames[c] ?? 'Un vecino'} enferma y necesita el Hospital.`, 'caution');
+        }
+      }
+      if ((ecs.citizenIllness[c] ?? IllnessId.None) !== IllnessId.None && (tick + c) % 40 === 0) {
+        ecs.citizenHealth[c] = Math.max(0, (ecs.citizenHealth[c] ?? 100) - 0.85);
+      }
+      const ageNow = ecs.citizenAgeYears[c] ?? 24;
+      const oldAgePass = ageNow >= 82 && (tick + c * 19) % 800 === 0 && nextCitizenRand(ecs, c) < 0.22;
+      if ((ecs.citizenHealth[c] ?? 100) <= 0 || oldAgePass) {
+        const cause = oldAgePass
+          ? 'por vejez'
+          : (ecs.citizenIllness[c] ?? IllnessId.None) !== IllnessId.None
+            ? 'por enfermedad'
+            : 'por heridas';
+        const deceasedName = ecs.citizenNames[c] ?? 'Un aldeano';
+        const spId = ecs.citizenSpouseId[c] ?? -1;
+        if (spId >= 0 && (ecs.citizenSpouseId[spId] ?? -1) === c) ecs.citizenSpouseId[spId] = -1;
+        const hId = ecs.citizenHomeId[c] ?? -1;
+        if (hId >= 0) ecs.bldOccupants[hId] = Math.max(0, (ecs.bldOccupants[hId] ?? 1) - 1);
+        ecs.citizenActive[c] = 0;
+        ecs.citizenInsideHome[c] = 0;
+        ecs.citizenBenchId[c] = -1;
+        ecs.addChronicle(tick, day, `${deceasedName} falleció ${cause} a los ${ageNow} años.`, 'caution');
+        continue;
+      }
+    }
+
     const distFromCenter = Math.hypot(cx - hallPos.x, cy - hallPos.y);
     const insidePalisade = distFromCenter <= palisadeRadius + 0.5;
     const homeId = ecs.citizenHomeId[c] ?? -1;
@@ -864,8 +933,23 @@ export function stepCitizensSimulation(
       const whimRoll = nextCitizenRand(ecs, c);
       const carryType = ecs.citizenCarryType[c] ?? 0;
       const carryQty = ecs.citizenCarryQty[c] ?? 0;
+      const nearbyFire = findNearestActiveFire(ecs, cx, cy, 13);
+      const needsHospital =
+        !isChosenCitizen &&
+        hospitalPos.id >= 0 &&
+        ((ecs.citizenIllness[c] ?? IllnessId.None) !== IllnessId.None || (ecs.citizenHealth[c] ?? 100) < 55);
 
-      if (carryQty > 0 && nextIntent !== IntentionId.Pelear) {
+      if (needsHospital) {
+        ecs.citizenTargetX[c] = hospitalPos.x + (nextCitizenRand(ecs, c) - 0.5) * 1.4;
+        ecs.citizenTargetY[c] = hospitalPos.y + 1.35;
+        ecs.citizenIntention[c] = IntentionId.Descansar;
+      } else if (nearbyFire && !hasThreat) {
+        // Rush with a filled WaterBucket to douse flames before they spread!
+        ecs.citizenWaterLevel[c] = 1.0;
+        ecs.citizenTargetX[c] = nearbyFire.x;
+        ecs.citizenTargetY[c] = nearbyFire.y;
+        ecs.citizenIntention[c] = IntentionId.Trabajar;
+      } else if (carryQty > 0 && nextIntent !== IntentionId.Pelear) {
         const isFood = carryType === ResourceId.Carne || carryType === ResourceId.Pescado || carryType === ResourceId.Comida;
         const dropPos =
           tradeHallPos.id >= 0 && nextCitizenRand(ecs, c) < 0.45
@@ -1198,11 +1282,19 @@ export function stepCitizensSimulation(
       }
     }
 
-    const tx = ecs.citizenTargetX[c] ?? cx;
-    const ty = ecs.citizenTargetY[c] ?? cy;
+    const rawTx = ecs.citizenTargetX[c] ?? cx;
+    const rawTy = ecs.citizenTargetY[c] ?? cy;
+    const routed = computeWallAwareWaypoint(ecs, cx, cy, rawTx, rawTy, {
+      allowGates: true,
+      allowMiniGates: true,
+      blockedByMiniFence: false,
+    });
+    const tx = routed.wx;
+    const ty = routed.wy;
     const dx = tx - cx;
     const dy = ty - cy;
     const dist = Math.hypot(dx, dy);
+    const goalDist = Math.hypot(rawTx - cx, rawTy - cy);
 
     if (dist > 0.42) {
       const role = (ecs.citizenRole[c] ?? 0) as RoleId;
@@ -1288,8 +1380,23 @@ export function stepCitizensSimulation(
     }
 
     // 4. Arrival & Proximity Action Resolution (runs cleanly near buildings even outside solid collision radius!)
-    if (!onExpedition && dist <= 1.55) {
-      if (dist <= 0.45) {
+    const closeFire = findNearestActiveFire(ecs, cx, cy, 2.25);
+    if (closeFire && !onExpedition) {
+      // Pour water droplets straight onto the blaze to douse it!
+      ecs.citizenWaterLevel[c] = Math.max(0.2, ecs.citizenWaterLevel[c] ?? 0.9);
+      ecs.citizenActionSwing[c] = 0.9;
+      ecs.spawnWaterDrop(cx, cy, 0.72, (closeFire.x - cx) * 1.4, (closeFire.y - cy) * 1.4, -0.3, 10);
+      ecs.fireTtl[closeFire.idx] = Math.max(0, (ecs.fireTtl[closeFire.idx] ?? 40) - 45);
+      if ((ecs.fireTtl[closeFire.idx] ?? 0) <= 0) {
+        ecs.fireActive[closeFire.idx] = 0;
+        ecs.fireIntensity[closeFire.idx] = 0;
+        ecs.citizenWaterLevel[c] = 0;
+        ecs.citizenIntentUntil[c] = 0;
+      }
+    }
+
+    if (!onExpedition && goalDist <= 1.65) {
+      if (goalDist <= 0.45) {
         ecs.citizenVx[c] = 0;
         ecs.citizenVy[c] = 0;
       }

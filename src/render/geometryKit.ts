@@ -1,14 +1,19 @@
 import * as THREE from 'three';
+import { FloorTileKind } from '../core/constants.ts';
 import { hashCoords } from '../core/rng.ts';
-import type { TerrainEditCell } from '../core/types.ts';
+import type { FloorEditCell, TerrainEditCell } from '../core/types.ts';
 import { fbm2D, riverSignedDistance } from '../world/noise.ts';
 
 export const WATER_LEVEL = -0.05;
 
-// Sparse runtime mirror of deterministic terrain sculpting edits synced from snapshots
+// Sparse runtime mirror of deterministic terrain sculpting & sandbox floor edits synced from snapshots
 const ACTIVE_TERRAIN_EDITS = new Map<number, number>();
 let terrainEditsVersion = 0;
 let lastEditsChecksum = '';
+
+const ACTIVE_FLOOR_EDITS = new Map<number, FloorTileKind>();
+let floorEditsVersion = 0;
+let lastFloorsChecksum = '';
 
 function editKey(tx: number, ty: number): number {
   return ((tx + 2048) << 12) | ((ty + 2048) & 0xfff);
@@ -37,6 +42,35 @@ export function syncTerrainEdits(edits: readonly TerrainEditCell[]): number {
 
 export function getTerrainEditsVersion(): number {
   return terrainEditsVersion;
+}
+
+export function syncFloorEdits(edits: readonly FloorEditCell[]): number {
+  let sig = String(edits.length);
+  if (edits.length > 0) {
+    let sum = 0;
+    for (let i = 0; i < edits.length; i++) {
+      const e = edits[i]!;
+      sum = (sum * 31 + e.tx * 7 + e.ty * 13 + e.kind * 29) | 0;
+    }
+    sig += `:${sum}`;
+  }
+  if (sig === lastFloorsChecksum) return floorEditsVersion;
+  lastFloorsChecksum = sig;
+  ACTIVE_FLOOR_EDITS.clear();
+  for (const e of edits) {
+    ACTIVE_FLOOR_EDITS.set(editKey(e.tx, e.ty), e.kind);
+  }
+  floorEditsVersion++;
+  return floorEditsVersion;
+}
+
+export function getFloorEditsVersion(): number {
+  return floorEditsVersion;
+}
+
+export function sampleFloorEdit(wx: number, wz: number): FloorTileKind {
+  if (ACTIVE_FLOOR_EDITS.size === 0) return FloorTileKind.None;
+  return ACTIVE_FLOOR_EDITS.get(editKey(Math.floor(wx), Math.floor(wz))) ?? FloorTileKind.None;
 }
 
 export function sampleTerrainEditDelta(wx: number, wz: number): number {
@@ -178,7 +212,13 @@ export function sampleTerrainHeight(seed: number, wx: number, wz: number): numbe
     baseH = -0.06 + (landY + 0.06) * (0.25 + 0.75 * bankBlend);
   }
 
-  return baseH + sampleTerrainEditDelta(wx, wz);
+  const h = baseH + sampleTerrainEditDelta(wx, wz);
+  const floorOv = sampleFloorEdit(wx, wz);
+  if (floorOv !== FloorTileKind.None && floorOv !== FloorTileKind.LavaChannel && h < WATER_LEVEL + 0.10) {
+    // Sandbox floor built over water creates a clean raised dry deck/pier!
+    return WATER_LEVEL + 0.12;
+  }
+  return h;
 }
 
 export function sampleWalkHeight(seed: number, wx: number, wz: number): number {

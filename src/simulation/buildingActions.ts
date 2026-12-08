@@ -1,6 +1,8 @@
 import {
   BUILDING_LABELS,
   BuildingKind,
+  FLOOR_TILE_LABELS,
+  FloorTileKind,
   FxBurstKind,
   HOUSE_TIERS,
   PropKind,
@@ -103,6 +105,18 @@ export function getPlacementCost(kind: BuildingKind, level = 1): BuildCost {
   if (kind === BuildingKind.Bench) {
     return { wood: 2, stone: 0, iron: 0, coin: 1 };
   }
+  if (kind === BuildingKind.Hospital) {
+    return { wood: 10, stone: 10, iron: 2, coin: 18 };
+  }
+  if (kind === BuildingKind.Prison) {
+    return { wood: 6, stone: 12, iron: 4, coin: 16 };
+  }
+  if (kind === BuildingKind.MiniFence) {
+    return { wood: 1, stone: 0, iron: 0, coin: 0 };
+  }
+  if (kind === BuildingKind.MiniGate) {
+    return { wood: 2, stone: 0, iron: 0, coin: 0 };
+  }
   return { wood: 5, stone: 2, iron: 0, coin: 4 };
 }
 
@@ -151,8 +165,13 @@ function spendClosedLoopCost(ledger: ResourceLedger, cost: BuildCost, tick: numb
 }
 
 function snapBuildCoords(kind: BuildingKind, wx: number, wy: number): { x: number; y: number } {
-  if (kind === BuildingKind.Palisade || kind === BuildingKind.Gate) {
-    // Exact 1.0 integer tile grid so fortress walls connect seamlessly with zero gaps!
+  if (
+    kind === BuildingKind.Palisade ||
+    kind === BuildingKind.Gate ||
+    kind === BuildingKind.MiniFence ||
+    kind === BuildingKind.MiniGate
+  ) {
+    // Exact 1.0 integer tile grid so walls & mini corral fences lock together cleanly!
     return { x: Math.round(wx), y: Math.round(wy) };
   }
   return { x: Math.round(wx * 2) * 0.5, y: Math.round(wy * 2) * 0.5 };
@@ -225,6 +244,13 @@ export function placePlayerBuilding(
   const overlapId = hasOverlapBuilding(ecs, kind, x, y, -1);
   if (overlapId >= 0) {
     const okind = (ecs.bldKind[overlapId] ?? 0) as BuildingKind;
+    // Tapping an existing MiniFence with MiniGate opens a small barnyard corral door!
+    if (kind === BuildingKind.MiniGate && okind === BuildingKind.MiniFence) {
+      ecs.bldKind[overlapId] = BuildingKind.MiniGate;
+      ecs.spawnFxBurst(FxBurstKind.Abundance, x, y, tick, 18);
+      audioEvents.push({ kind: 'hammer', intensity: 0.7 });
+      return { ok: true, buildingId: overlapId };
+    }
     // Tapping an existing Palisade with the Gate tool converts that wall segment into a fortified Gate!
     if (kind === BuildingKind.Gate && okind === BuildingKind.Palisade) {
       const gateSurcharge: BuildCost = { wood: 2, stone: 0, iron: 0, coin: 0 };
@@ -301,6 +327,45 @@ export function placePlayerBuilding(
   const verb = kind === BuildingKind.House ? 'Comienza la obra bloque a bloque de' : 'Se construye';
   ecs.addChronicle(tick, day, `${verb} ${BUILDING_LABELS[kind]} en el valle.`, 'positive');
   return { ok: true, buildingId: bId };
+}
+
+/**
+ * Sandbox Floor Painter: lets the player build Wood Decks, Stone Paving, Grass, Dirt, Mud, Sand or Lava Channels
+ * ANYWHERE — even directly over rivers & lakes to create wooden decks, piers & causeways!
+ */
+export function paintPlayerFloor(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  floorKind: FloorTileKind,
+  worldX: number,
+  worldY: number,
+  radius: number,
+  tick: number,
+  audioEvents: AudioCue[],
+): { painted: number; label: string } {
+  const cx = Math.floor(worldX);
+  const cy = Math.floor(worldY);
+  const r = Math.max(0, Math.min(3, Math.round(radius)));
+  let painted = 0;
+
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      if (r > 0 && dx * dx + dy * dy > r * r + 0.35) continue;
+      const tx = cx + dx;
+      const ty = cy + dy;
+      ecs.setFloorEdit(tx, ty, floorKind);
+      chunks.setFloorOverride(tx, ty, floorKind);
+      if (floorKind !== FloorTileKind.None) {
+        chunks.clearPropAt(tx, ty, tick);
+      }
+      painted++;
+    }
+  }
+
+  if (painted > 0) {
+    audioEvents.push({ kind: floorKind === FloorTileKind.LavaChannel ? 'fire' : 'hammer', intensity: 0.52 });
+  }
+  return { painted, label: FLOOR_TILE_LABELS[floorKind] };
 }
 
 export interface WallBatchResult {

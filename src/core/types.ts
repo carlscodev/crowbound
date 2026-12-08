@@ -1,12 +1,18 @@
+import type { ValdecuervoCalendarDate } from './calendar.ts';
 import type {
+  BodyBuild,
   BuildingKind,
   ChosenPowerId,
   CitizenActivity,
   DiplomacyId,
   EmotionId,
+  FloorTileKind,
   FxBurstKind,
   HeldItemKind,
+  IllnessId,
   IntentionId,
+  LifeStage,
+  LivestockSpecies,
   MarineSpecies,
   MemoryKind,
   PetSpecies,
@@ -24,6 +30,7 @@ import type {
 export type SelectableKind =
   | 'citizen'
   | 'pet'
+  | 'livestock'
   | 'wildlife'
   | 'building'
   | 'tribeMember'
@@ -67,7 +74,37 @@ export interface CitizenSnapshot {
   activityPhase: number;
   waterLevel: number;
   benchId: number;
+  ageYears: number;
+  lifeStage: LifeStage;
+  illness: IllnessId;
+  imprisoned: boolean;
+  skinGene: number;
+  bodyBuild: BodyBuild;
   recentMemories: MemorySummary[];
+}
+
+export interface LivestockSnapshot {
+  id: number;
+  name: string;
+  species: LivestockSpecies;
+  ownerId: number;
+  x: number;
+  y: number;
+  facing: number;
+  animPhase: number;
+  readyPct: number;
+}
+
+export interface FireSnapshot {
+  x: number;
+  y: number;
+  intensity: number;
+}
+
+export interface FloorEditCell {
+  tx: number;
+  ty: number;
+  kind: FloorTileKind;
 }
 
 export interface MarineCreatureSnapshot {
@@ -296,6 +333,7 @@ export interface WorldSnapshot {
   day: number;
   dayTime: number; // 0..1
   season: number; // 0..3
+  calendar: ValdecuervoCalendarDate;
   speed: number; // 0, 1, 2, 4
   settlementName: string;
   founded: boolean;
@@ -335,11 +373,15 @@ export interface WorldSnapshot {
   currencySymbol: string;
   isHoliday: boolean;
   holidayName: string;
+  prisonerCount: number;
+  sickCount: number;
   citizens: CitizenSnapshot[];
   pets: PetSnapshot[];
+  livestock: LivestockSnapshot[];
   wildlife: WildlifeSnapshot[];
   marine: MarineCreatureSnapshot[];
   waterDrops: WaterDropSnapshot[];
+  fires: FireSnapshot[];
   raiders: RaiderSnapshot[];
   carriages: CarriageSnapshot[];
   waterRipples: WaterRippleSnapshot[];
@@ -351,6 +393,7 @@ export interface WorldSnapshot {
   theaters: TheaterSnapshot[];
   footpaths: FootpathCell[];
   terrainEdits: TerrainEditCell[];
+  floorEdits: FloorEditCell[];
   clearedProps: ClearedPropEntry[];
   chronicle: ChronicleEntry[];
   recentLedger: LedgerEntry[];
@@ -360,7 +403,27 @@ export interface WorldSnapshot {
 }
 
 export interface AudioCue {
-  kind: 'bell' | 'hammer' | 'voice' | 'bark' | 'feast' | 'splash' | 'clash' | 'miracle' | 'thunder' | 'demolish';
+  kind:
+    | 'bell'
+    | 'hammer'
+    | 'voice'
+    | 'bark'
+    | 'feast'
+    | 'splash'
+    | 'clash'
+    | 'miracle'
+    | 'thunder'
+    | 'demolish'
+    | 'gunshot'
+    | 'rooster'
+    | 'cow'
+    | 'sheep'
+    | 'chicken'
+    | 'pig'
+    | 'fire'
+    | 'arrest'
+    | 'heal'
+    | 'simlish';
   intensity: number;
 }
 
@@ -414,6 +477,9 @@ export interface SerializedSimState {
   weatherIntensity?: number;
   windAngle?: number;
   terrainEditsJson?: string;
+  floorEditsJson?: string;
+  livestockJson?: string;
+  firesJson?: string;
   worldRngState: number;
   ledgerJson: string;
   citizensJson: string;
@@ -458,6 +524,8 @@ export type WorkerInMessage =
   | { type: 'demolishAt'; worldX: number; worldY: number; buildingId?: number }
   | { type: 'clearNatureAt'; worldX: number; worldY: number; radius?: number }
   | { type: 'sculptTerrain'; mode: SculptMode; worldX: number; worldY: number; radius: number }
+  | { type: 'paintFloor'; floorKind: FloorTileKind; worldX: number; worldY: number; radius?: number }
+  | { type: 'spawnLivestock'; species?: LivestockSpecies; worldX?: number; worldY?: number }
   | { type: 'cycleWeather' }
   | { type: 'applyLlmDirectives'; directives: LlmVillageDirectives }
   | {

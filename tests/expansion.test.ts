@@ -3,18 +3,29 @@ import {
   BuildingKind,
   ChosenPowerId,
   CitizenActivity,
+  FloorTileKind,
   HeldItemKind,
+  IllnessId,
   IntentionId,
+  LivestockSpecies,
   MAX_CHOSEN,
   PetSpecies,
   PropKind,
+  RegionBiome,
   ReligionId,
   ResourceId,
+  RoleId,
   TICKS_PER_DAY,
+  WeaponId,
+  WeatherKind,
 } from '../src/core/constants.ts';
+import { computeValdecuervoDate, VALDECUERVO_MONTHS, VALDECUERVO_WEEKDAYS } from '../src/core/calendar.ts';
 import { IndividualMindStore } from '../src/ai/individualMinds.ts';
+import { toValdecuervoDialect } from '../src/art/simlishVoice.ts';
 import { createIkScratch, solveTwoBoneIkSagittal } from '../src/render/hybridIk.ts';
+import { computeWallAwareWaypoint } from '../src/simulation/navigation.ts';
 import { SimEngine } from '../src/simulation/simEngine.ts';
+import { sampleMacroPlanetSurface, sampleRegionBiome } from '../src/world/noise.ts';
 import { generateWallShapeCells } from '../src/world/wallGeometry.ts';
 
 describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen Ones, Buildings & Water Physics', () => {
@@ -639,6 +650,130 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
       sim.ecs.spawnWaterDrop(-3, -1, 0.72, 0.1, 0.1, -0.3, 18);
       expect(sim.buildSnapshot().waterDrops.length).toBeGreaterThanOrEqual(1);
     }
+
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
+  }, 15_000);
+
+  it('runs original Valdecuervo calendar, diverse biomes, sandbox floors over rivers, smart lava/firebreaks, mortality vs Chosen immortality, Hospital, Prison, firearms, livestock, gate pathfinding & Simlish dialect', () => {
+    // 1. Original invented 7-day week & 12-month calendar + 24h clock (zero real weekday/month names!)
+    expect(VALDECUERVO_WEEKDAYS.length).toBe(7);
+    expect(VALDECUERVO_MONTHS.length).toBe(12);
+    const cal1 = computeValdecuervoDate(1, 0.35);
+    const calYear2 = computeValdecuervoDate(145, 0.75);
+    expect(cal1.year).toBe(1);
+    expect(cal1.weekdayName).toBe('Albaluz');
+    expect(cal1.monthName).toBe('Brumario');
+    expect(cal1.clockText).toMatch(/^\d{2}:\d{2}$/);
+    expect(calYear2.year).toBe(2);
+    expect(calYear2.monthIndex).toBe(0);
+
+    // 2. Diverse regional biomes + macro JordGlob planet surface (oceans + continents + deserts + ice!)
+    const seenBiomes = new Set<RegionBiome>();
+    for (let x = -120; x <= 120; x += 12) {
+      for (let y = -120; y <= 120; y += 12) {
+        seenBiomes.add(sampleRegionBiome(149207, x, y));
+      }
+    }
+    expect(seenBiomes.size).toBeGreaterThanOrEqual(4);
+    let sawOcean = false;
+    let sawLand = false;
+    for (let i = 0; i < 40; i++) {
+      const a = (i / 40) * Math.PI * 2;
+      const s = sampleMacroPlanetSurface(149207, Math.cos(a), 0.1, Math.sin(a));
+      if (s.isOcean) sawOcean = true;
+      else sawLand = true;
+    }
+    expect(sawOcean).toBe(true);
+    expect(sawLand).toBe(true);
+
+    // 3. Sandbox Floor Painter directly over a river makes it dry & walkable!
+    const sim = new SimEngine(149207);
+    expect(sim.foundVillage(0, 0).ok).toBe(true);
+    let riverX = 12;
+    let riverY = 0;
+    for (let x = 5; x <= 22; x++) {
+      if (sim.chunks.isWater(x + 0.5, 0.5, 0)) {
+        riverX = x;
+        riverY = 0;
+        break;
+      }
+    }
+    expect(sim.chunks.isWater(riverX + 0.5, riverY + 0.5, 0)).toBe(true);
+    expect(sim.paintFloor(FloorTileKind.WoodDeck, riverX + 0.5, riverY + 0.5, 0)).toBeGreaterThanOrEqual(1);
+    expect(sim.chunks.isWater(riverX + 0.5, riverY + 0.5, 0)).toBe(false);
+    expect(sim.chunks.isWalkable(riverX + 0.5, riverY + 0.5, 0)).toBe(true);
+
+    // 4. Mortality vs Chosen Immortality + Hospital curing + Prison + Firearms (Pistol/Rifle)!
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 120, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 120, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Hierro, 40, 1, 'Prueba');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Monedas, 220, 1, 'Prueba');
+
+    expect(sim.placeBuilding(BuildingKind.Hospital, -4, 3, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Prison, 5, 3, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.Headquarters, 4, -4, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.MiniFence, -3, -3, 1).ok).toBe(true);
+    expect(sim.placeBuilding(BuildingKind.MiniGate, -3, -3, 1).ok).toBe(true);
+
+    // Appoint Citizen 0 as Chosen Immortal -> cannot die or remain sick!
+    sim.toggleChosen(0);
+    sim.ecs.citizenHealth[0] = 5;
+    sim.ecs.citizenIllness[0] = IllnessId.Fever;
+    // Citizen 1 is mortal & sick near Hospital -> Hospital heals & cures them!
+    sim.ecs.citizenX[1] = -3.8;
+    sim.ecs.citizenY[1] = 3.2;
+    sim.ecs.citizenIllness[1] = IllnessId.Fever;
+    sim.ecs.citizenHealth[1] = 55;
+    // Citizen 2 is mortal with 0 HP -> passes away cleanly!
+    const mortalName = sim.ecs.citizenNames[2] ?? 'Rodrigo';
+    sim.ecs.citizenHealth[2] = 0;
+    // Citizen 3 is a Guard -> HQ equips them with Pistol or Rifle!
+    sim.ecs.citizenRole[3] = RoleId.Guardia;
+
+    for (let i = 0; i < 12; i++) sim.step();
+    expect(sim.ecs.citizenActive[0]).toBe(1); // Chosen stays alive!
+    expect(sim.ecs.citizenIllness[0]).toBe(IllnessId.None);
+    expect(sim.ecs.citizenActive[2]).toBe(0); // Mortal died at 0 HP!
+    expect(sim.ecs.chronicle.some((ch) => ch.text.includes(mortalName) && ch.text.includes('falleció'))).toBe(true);
+
+    for (let i = 0; i < 130; i++) sim.step();
+    expect(sim.ecs.citizenIllness[1]).toBe(IllnessId.None); // Cured by Hospital!
+    expect((sim.ecs.citizenWeapon[3] ?? 0) >= WeaponId.Pistol).toBe(true);
+
+    // 5. Smart Fire respects Rain suppression & Stone firebreaks (never explodes past safety cap!)
+    sim.ecs.spawnFire(-8, -8, 0.9, 100);
+    sim.weather = WeatherKind.Rain;
+    sim.weatherIntensity = 0.8;
+    for (let i = 0; i < 40; i++) sim.step();
+    expect(sim.buildSnapshot().fires.length).toBe(0);
+
+    // 6. Barnyard Livestock (5 species) + Wall/Gate Pathfinding routing through Gate!
+    expect(sim.spawnPlayerLivestock(LivestockSpecies.Cow, -2, -2)).toBe(true);
+    expect(sim.buildSnapshot().livestock.length).toBeGreaterThanOrEqual(7);
+
+    // Build a straight vertical wall at x=2 with a Gate at (2, 0), verify waypoint routes straight to Gate!
+    sim.placeBuilding(BuildingKind.Palisade, 2, -1, 1);
+    sim.placeBuilding(BuildingKind.Palisade, 2, 1, 1);
+    sim.placeBuilding(BuildingKind.Palisade, 2, 2, 1);
+    sim.placeBuilding(BuildingKind.Gate, 2, 0, 1);
+    const wp = computeWallAwareWaypoint(sim.ecs, 0, 1, 5, 1, {
+      allowGates: true,
+      allowMiniGates: true,
+      blockedByMiniFence: false,
+    });
+    expect(Math.hypot(wp.wx - 2, wp.wy - 0)).toBeLessThan(1.2);
+
+    // 7. Simlish invented dialect translator + Full Serialize/Deserialize round-trip
+    const gib = toValdecuervoDialect('Buenos días vecino, vamos al molino!', 3);
+    expect(gib.length).toBeGreaterThan(6);
+    expect(gib.toLowerCase()).not.toContain('molino');
+
+    const saved = sim.serialize();
+    const sim2 = new SimEngine(1);
+    sim2.deserialize(saved);
+    expect(sim2.chunks.isWater(riverX + 0.5, riverY + 0.5, 0)).toBe(false);
+    expect(sim2.buildSnapshot().livestock.length).toBe(sim.buildSnapshot().livestock.length);
 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);

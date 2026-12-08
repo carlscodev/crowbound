@@ -345,6 +345,10 @@ body {
   left: max(12px, env(safe-area-inset-left));
 }
 
+.hud-corner-space {
+  left: calc(max(12px, env(safe-area-inset-left)) + 56px);
+}
+
 .hud-corner-right {
   right: max(12px, env(safe-area-inset-right));
 }

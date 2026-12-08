@@ -5,6 +5,7 @@ import {
   FEMALE_NAMES,
   FxBurstKind,
   HeldItemKind,
+  IllnessId,
   IntentionId,
   MALE_NAMES,
   MAX_CITIZENS,
@@ -261,12 +262,34 @@ export function stepFunctionalBuildings(
         ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Vino, 1, tick, 'Trueque regional de vino');
         ledger.transfer('WORLD_SOURCE', 'MARKET_STALL', ResourceId.Monedas, 6, tick, 'Comercio de la Lonja');
       } else if (kind === BuildingKind.Headquarters && (ecs.bldStage[b] ?? 0) >= 3 && tick % 240 === 120) {
+        const hasIronArsenal = (ecs.bldLevel[b] ?? 1) >= 2 || ledger.getBalance('TOWN_TREASURY', ResourceId.Hierro) >= 6;
         for (let c = 0; c < ecs.citizenCount; c++) {
           if ((ecs.citizenActive[c] ?? 0) === 0) continue;
           ecs.needSafety[c] = Math.min(100, (ecs.needSafety[c] ?? 75) + 6);
-          if ((ecs.citizenRole[c] ?? 0) === RoleId.Guardia && (ecs.citizenWeapon[c] ?? 0) < WeaponId.Sword) {
-            ecs.citizenWeapon[c] = WeaponId.Sword;
+          if ((ecs.citizenRole[c] ?? 0) === RoleId.Guardia) {
+            const desiredWeapon = hasIronArsenal && c % 2 === 0 ? WeaponId.Rifle : WeaponId.Pistol;
+            if ((ecs.citizenWeapon[c] ?? 0) < desiredWeapon) {
+              ecs.citizenWeapon[c] = desiredWeapon;
+            }
           }
+        }
+      } else if (kind === BuildingKind.Hospital && (ecs.bldStage[b] ?? 0) >= 3 && tick % 80 === 40) {
+        let curedAny = false;
+        for (let c = 0; c < ecs.citizenCount; c++) {
+          if ((ecs.citizenActive[c] ?? 0) === 0) continue;
+          const dist = Math.hypot((ecs.citizenX[c] ?? 0) - bx, (ecs.citizenY[c] ?? 0) - by);
+          if (dist > 9.5) continue;
+          const ill = (ecs.citizenIllness[c] ?? IllnessId.None) as IllnessId;
+          const hp = ecs.citizenHealth[c] ?? 100;
+          if (ill !== IllnessId.None || hp < 95) {
+            ecs.citizenIllness[c] = IllnessId.None;
+            ecs.citizenHealth[c] = Math.min(100, hp + (dist < 3.4 ? 32 : 12));
+            ecs.needWarmth[c] = Math.min(100, (ecs.needWarmth[c] ?? 75) + 10);
+            curedAny = true;
+          }
+        }
+        if (curedAny) {
+          audioEvents.push({ kind: 'heal', intensity: 0.52 });
         }
       }
     }
