@@ -634,6 +634,7 @@ export type ArchitectTool =
   | 'sculpt_flatten'
   | 'sculpt_raise'
   | 'sculpt_lower'
+  | 'reclaim_river'
   | 'chop_tree'
   | 'move'
   | 'upgrade'

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { type ArchitectTool } from '../core/constants.ts';
+import { type ArchitectTool, FloorTileKind } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
 import { riverSignedDistance } from '../world/noise.ts';
+import { isRiverReclaimed } from '../world/riverReclaim.ts';
 import { MAX_WALL_BATCH_CELLS } from '../world/wallGeometry.ts';
-import { mergeColoredGeometries, sampleTerrainHeight } from './geometryKit.ts';
+import { mergeColoredGeometries, sampleFloorEdit, sampleTerrainHeight } from './geometryKit.ts';
 
 export interface WallPreviewCell {
   x: number;
@@ -233,6 +234,7 @@ export class WeatherAndPreview3D {
 
         const isSculpt =
           activeTool === 'sculpt_flatten' || activeTool === 'sculpt_raise' || activeTool === 'sculpt_lower';
+        const isReclaim = activeTool === 'reclaim_river';
         const isFound = activeTool === 'found';
         const isChop = activeTool === 'chop_tree';
         const isSmallBuild =
@@ -242,19 +244,23 @@ export class WeatherAndPreview3D {
           ? 6.5
           : isSculpt
             ? 3.2
-            : isChop
-              ? 2.2
-              : isGridSnap
-                ? 0.65
-                : isSmallBuild
-                  ? 0.55
-                  : activeTool === 'build_hq' || activeTool === 'build_tradehall' || activeTool === 'build_powerplant'
-                    ? 1.35
-                    : 1.05;
+            : isReclaim
+              ? 2.6
+              : isChop
+                ? 2.2
+                : isGridSnap
+                  ? 0.65
+                  : isSmallBuild
+                    ? 0.55
+                    : activeTool === 'build_hq' || activeTool === 'build_tradehall' || activeTool === 'build_powerplant'
+                      ? 1.35
+                      : 1.05;
 
         let buildBlocked = false;
         if (isBuildTool) {
-          const rDist = riverSignedDistance(snapshot.seed, px, pz);
+          const floorOv = sampleFloorEdit(px, pz);
+          const dryOverride = isRiverReclaimed(px, pz) || (floorOv !== FloorTileKind.None && floorOv !== FloorTileKind.LavaChannel);
+          const rDist = dryOverride ? 1.5 : riverSignedDistance(snapshot.seed, px, pz);
           if (activeTool === 'build_bridge') {
             buildBlocked = rDist > 1.8;
           } else if (rDist < 0.15) {
@@ -275,11 +281,13 @@ export class WeatherAndPreview3D {
             ? 0xf05c5c
             : isChop
               ? 0xf59e42
-              : activeTool === 'upgrade' || isFound
-                ? 0xf7cf56
-                : isSculpt
-                  ? 0x76c2f5
-                  : 0x5eeea0;
+              : isReclaim
+                ? 0x45e8b6
+                : activeTool === 'upgrade' || isFound
+                  ? 0xf7cf56
+                  : isSculpt
+                    ? 0x76c2f5
+                    : 0x5eeea0;
 
         this.previewMat.color.setHex(colorHex);
         this.previewMesh.position.set(px, py, pz);

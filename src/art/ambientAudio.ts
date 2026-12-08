@@ -13,6 +13,7 @@ import { SimlishVoiceEngine, type SpeechProfile } from './simlishVoice.ts';
 export class AmbientAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private voiceBus: GainNode | null = null;
   private windGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private unlocked = false;
@@ -60,6 +61,13 @@ export class AmbientAudio {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.16;
       this.masterGain.connect(this.ctx.destination);
+
+      // Dedicated voice bus: keeps villager speech out of the ambience level so the
+      // distance-driven gain in the voice engine is the only thing shaping loudness.
+      this.voiceBus = this.ctx.createGain();
+      this.voiceBus.gain.value = 0.92;
+      this.voiceBus.connect(this.masterGain);
+
       this.setupWindBed();
       this.setupRainBed();
       this.unlocked = true;
@@ -81,6 +89,7 @@ export class AmbientAudio {
     this.masterGain.gain.cancelScheduledValues(now);
     this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.16, now, 0.08);
     if (muted) {
+      this.voiceEngine.stopAll();
       void this.ctx.suspend().catch(() => {});
     } else {
       void this.ctx.resume().catch(() => {});
@@ -144,7 +153,21 @@ export class AmbientAudio {
   }
 
   speakVillagerLine(spanishText: string, profile: SpeechProfile): void {
-    this.voiceEngine.speak(this.ctx, this.masterGain, spanishText, profile, this.muted);
+    this.voiceEngine.speak(this.ctx, this.voiceBus ?? this.masterGain, spanishText, profile, this.muted);
+  }
+
+  /** Camera listener: distance + zoom drive which villagers are audible at all. */
+  setListener(worldX: number, worldY: number, yaw: number, cameraDistance: number): void {
+    this.voiceEngine.setListener(worldX, worldY, yaw, cameraDistance);
+    this.voiceEngine.updateSpatial(this.muted);
+  }
+
+  getVoiceDebug(): ReturnType<SimlishVoiceEngine['getDebugSnapshot']> {
+    return this.voiceEngine.getDebugSnapshot();
+  }
+
+  getContextState(): AudioContextState | 'closed' | 'none' {
+    return this.ctx ? this.ctx.state : 'none';
   }
 
   update(dayTime: number, cues: readonly AudioCue[], windSpeed = 0.6, rainIntensity = 0): void {
@@ -601,6 +624,7 @@ export class AmbientAudio {
   }
 
   destroy(): void {
+    this.voiceEngine.stopAll();
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }

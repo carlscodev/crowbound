@@ -2,14 +2,14 @@ import * as THREE from 'three';
 import { MAX_WATER_RIPPLES } from '../core/constants.ts';
 
 const WATER_VERTEX_3D = /* glsl */ `
-attribute vec3 aWaterMeta; // x = shoreDist (0..1), y = flowAngle, z = bedDepth
+attribute vec4 aWaterMeta; // x = shoreDist (0..1), yz = smooth flowDir, w = bedDepth
 
 uniform float uTime;
 uniform float uRippleCount;
 uniform vec4 uRipples[${MAX_WATER_RIPPLES}]; // xy = worldXZ, z = ageSec, w = strength
 
 varying vec3 vWorldPos;
-varying vec3 vWaterMeta;
+varying vec4 vWaterMeta;
 varying float vRippleCrest;
 varying vec2 vRippleGrad;
 
@@ -77,7 +77,7 @@ uniform float uRippleCount;
 uniform vec4 uRipples[${MAX_WATER_RIPPLES}];
 
 varying vec3 vWorldPos;
-varying vec3 vWaterMeta;
+varying vec4 vWaterMeta;
 varying float vRippleCrest;
 varying vec2 vRippleGrad;
 
@@ -108,9 +108,10 @@ float fbm2(vec2 p) {
 
 void main() {
   float shoreDist = clamp(vWaterMeta.x, 0.0, 1.0);
-  float flowAngle = vWaterMeta.y;
-  float depth = clamp(vWaterMeta.z, 0.0, 1.0);
-  vec2 flowDir = vec2(cos(flowAngle), sin(flowAngle));
+  vec2 flowDir = normalize(vWaterMeta.yz + vec2(0.0001, 0.0));
+  float depth = clamp(vWaterMeta.w, 0.0, 1.0);
+  float edgeFade = smoothstep(0.015, 0.16, depth);
+  if (edgeFade < 0.004) discard;
 
   // Crisp per-pixel contact ripples for fine concentric splash rings
   vec2 wp = vWorldPos.xz;
@@ -161,37 +162,37 @@ void main() {
   float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.2);
   float spec = pow(max(dot(N, H), 0.0), mix(72.0, 40.0, uNightFactor));
 
-  // Beer-Lambert shallow turquoise -> mid emerald-teal -> deep river navy
-  vec3 shallowCol = vec3(0.24, 0.68, 0.62);
-  vec3 midCol = vec3(0.11, 0.43, 0.49);
-  vec3 deepCol = vec3(0.05, 0.19, 0.30);
+  // Beer-Lambert crystal shallow turquoise -> rich emerald-cerulean -> deep alpine sapphire
+  vec3 shallowCol = vec3(0.22, 0.70, 0.66);
+  vec3 midCol = vec3(0.09, 0.44, 0.54);
+  vec3 deepCol = vec3(0.04, 0.18, 0.32);
 
-  vec3 waterCol = mix(shallowCol, midCol, smoothstep(0.0, 0.42, depth));
-  waterCol = mix(waterCol, deepCol, smoothstep(0.36, 1.0, depth));
+  vec3 waterCol = mix(shallowCol, midCol, smoothstep(0.04, 0.42, depth));
+  waterCol = mix(waterCol, deepCol, smoothstep(0.36, 0.96, depth));
 
   // Organic dual-crest caustics visible in clear shallows
-  float crest = smoothstep(0.54, 0.94, 1.0 - abs(nA - nB) * 2.3);
-  float caustics = crest * mix(1.0, 0.35, shoreDist);
+  float crest = smoothstep(0.56, 0.94, 1.0 - abs(nA - nB) * 2.2);
+  float caustics = crest * mix(0.85, 0.32, shoreDist) * edgeFade;
 
-  vec3 dayLight = mix(uAmbientColor * 1.15, uSunColor * 0.95, 0.5);
+  vec3 dayLight = mix(uAmbientColor * 1.15, uSunColor * 0.96, 0.52);
   vec3 col = waterCol * dayLight;
-  col += mix(vec3(0.84, 0.97, 0.94), vec3(0.45, 0.62, 0.85), uNightFactor) * caustics * mix(0.32, 0.14, uNightFactor);
+  col += mix(vec3(0.86, 0.98, 0.95), vec3(0.45, 0.62, 0.85), uNightFactor) * caustics * mix(0.30, 0.12, uNightFactor);
 
   // Fresnel sky reflection & sparkling solar/lunar specular highlights
-  col = mix(col, uSkyColor * mix(1.15, 0.85, uNightFactor), fresnel * 0.58);
-  col += uSunColor * spec * mix(0.85, 0.45, uNightFactor);
+  col = mix(col, uSkyColor * mix(1.16, 0.88, uNightFactor), fresnel * 0.60);
+  col += uSunColor * spec * mix(0.92, 0.48, uNightFactor);
 
-  // Organic shoreline foam & physical splash ripple foam rings (reuses nA/nB -> zero extra fbm!)
+  // Silky lacy shoreline foam hugging the real waterline (zero jagged opaque squares!)
   float foamNoise = nA * 0.6 + nB * 0.4;
-  float edgeFoam = (1.0 - smoothstep(0.02, 0.26 + foamNoise * 0.14, shoreDist));
-  float shoreBand = smoothstep(0.34, 0.78, edgeFoam + foamNoise * 0.22) * (1.0 - smoothstep(0.18, 0.42, shoreDist));
+  float shoreZone = smoothstep(0.02, 0.10, depth) * (1.0 - smoothstep(0.11, 0.28 + foamNoise * 0.10, depth));
+  float shoreBand = smoothstep(0.32, 0.76, shoreZone + (foamNoise - 0.45) * 0.55) * shoreZone;
 
-  vec3 foamColor = mix(vec3(0.92, 0.96, 0.95), vec3(0.48, 0.58, 0.72), uNightFactor);
-  float totalFoam = clamp(shoreBand * 0.76 + rCrest * 0.82, 0.0, 0.94);
+  vec3 foamColor = mix(vec3(0.93, 0.97, 0.96), vec3(0.50, 0.62, 0.78), uNightFactor);
+  float totalFoam = clamp(shoreBand * 0.72 + rCrest * 0.80 * edgeFade, 0.0, 0.92);
   col = mix(col, foamColor, totalFoam);
 
-  float alpha = mix(0.68, 0.95, smoothstep(0.0, 0.34, depth));
-  alpha = max(alpha, totalFoam * 0.92);
+  float alpha = edgeFade * mix(0.42, 0.93, smoothstep(0.04, 0.52, depth));
+  alpha = max(alpha, totalFoam * 0.86);
 
   gl_FragColor = vec4(col, alpha);
 }

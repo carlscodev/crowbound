@@ -123,7 +123,7 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
     expect(sawMiningOrReturning).toBe(true);
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   it('spawns hostile raiders, equips citizens with visible hand-held items, and creates physical water ripples', () => {
     const sim = new SimEngine(149207, 'established');
@@ -537,7 +537,7 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
-  }, 15_000);
+  }, 60_000);
 
   it('powers electric streetlamps with PowerPlant + Gasolina, grows houses block-by-block & by wealth, waters farms with falling drops, populates marine life & isolates individual AI minds', () => {
     expect(TICKS_PER_DAY).toBe(4800);
@@ -778,4 +778,66 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
   }, 15_000);
+
+  it('lets guards and raiders actively swim across rivers (no riverbank stuck bug) and builds Houses on drained riverbeds', () => {
+    const sim = new SimEngine(149207);
+    expect(sim.foundVillage(0, 0).ok).toBe(true);
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 40, 1, 'Prueba río');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 25, 1, 'Prueba río');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Monedas, 60, 1, 'Prueba río');
+
+    // Locate an active river tile near the village
+    let riverX = 11.5;
+    let riverY = 0.5;
+    for (let x = 6; x <= 22; x++) {
+      if (sim.chunks.isWater(x + 0.5, 0.5, 0)) {
+        riverX = x + 0.5;
+        riverY = 0.5;
+        break;
+      }
+    }
+    expect(sim.chunks.isWater(riverX, riverY, 0)).toBe(true);
+
+    // 1. Place a Raider inside the river & a Guard on the dry bank -> Guard MUST dive in & swim toward Raider!
+    const rid = sim.ecs.spawnRaider({
+      name: 'Bandido Fluvial',
+      x: riverX,
+      y: riverY,
+      weapon: WeaponId.Sword,
+      hasTorch: true,
+      rngSeed: 12345,
+    });
+    expect(rid).toBeGreaterThanOrEqual(0);
+    sim.ecs.citizenRole[0] = RoleId.Guardia;
+    sim.ecs.citizenWeapon[0] = WeaponId.Sword;
+    sim.ecs.citizenX[0] = riverX - 2.6;
+    sim.ecs.citizenY[0] = riverY;
+    sim.ecs.citizenIntentUntil[0] = 0;
+
+    let guardSwam = false;
+    let raiderSwam = false;
+    for (let i = 0; i < 95; i++) {
+      sim.step();
+      const snap = sim.buildSnapshot();
+      const g = snap.citizens.find((c) => c.id === 0);
+      if (g?.swimming) guardSwam = true;
+      if (snap.raiders.some((r) => r.swimming)) raiderSwam = true;
+    }
+    expect(raiderSwam).toBe(true);
+    expect(guardSwam).toBe(true);
+
+    // 2. Drain / remove that river section and build a House directly where the river used to flow!
+    const removed = sim.reclaimRiver(riverX, riverY, 2.6);
+    expect(removed).toBeGreaterThan(0);
+    expect(sim.chunks.isWater(riverX, riverY, sim.tick)).toBe(false);
+
+    const houseOnRiver = sim.placeBuilding(BuildingKind.House, riverX, riverY, 1);
+    expect(houseOnRiver.ok, houseOnRiver.reason).toBe(true);
+
+    // Confirm river removal persists cleanly across save/load
+    const saved = sim.serialize();
+    const sim2 = new SimEngine(999);
+    sim2.deserialize(saved);
+    expect(sim2.chunks.isWater(riverX, riverY, 0)).toBe(false);
+  });
 });

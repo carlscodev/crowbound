@@ -12,6 +12,7 @@ import {
   tileToLocal,
   type WorldChunk,
 } from './chunkGenerator.ts';
+import { isRiverReclaimed } from './riverReclaim.ts';
 
 export interface TileSample {
   wx: number;
@@ -182,10 +183,23 @@ export class ChunkManager {
     const baseY = chunk.cy * CHUNK_SIZE;
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-        const key = this.overrideKey(baseX + lx, baseY + ly);
+        const wx = baseX + lx;
+        const wy = baseY + ly;
+        const idx = ly * CHUNK_SIZE + lx;
+        if (isRiverReclaimed(wx, wy)) {
+          // Player filled this river tile: dry buildable meadow, no bank slope, no props.
+          chunk.tiles[idx] = TileKind.Meadow;
+          chunk.elevation[idx] = 1;
+          chunk.shoreDist[idx] = 0;
+          chunk.flowAngle[idx] = 0;
+          chunk.props[idx] = PropKind.None;
+          chunk.propCharges[idx] = 0;
+          chunk.propMaxCharges[idx] = 0;
+          continue;
+        }
+        const key = this.overrideKey(wx, wy);
         const ov = this.depletedOverrides.get(key);
         if (!ov) continue;
-        const idx = ly * CHUNK_SIZE + lx;
         if (ov.charges < 0) {
           chunk.props[idx] = PropKind.None;
           chunk.propCharges[idx] = 0;
@@ -204,6 +218,22 @@ export class ChunkManager {
     }
   }
 
+  /** Re-applies the reclamation mask to every cached chunk after the player fills river tiles. */
+  refreshRiverReclaim(): void {
+    for (const chunk of this.chunks.values()) {
+      const fresh = generateChunk(this.seed, chunk.cx, chunk.cy, chunk.lastTouchedTick);
+      chunk.tiles.set(fresh.tiles);
+      chunk.elevation.set(fresh.elevation);
+      chunk.shoreDist.set(fresh.shoreDist);
+      chunk.flowAngle.set(fresh.flowAngle);
+      chunk.props.set(fresh.props);
+      chunk.propCharges.set(fresh.propCharges);
+      chunk.propMaxCharges.set(fresh.propMaxCharges);
+      this.applyOverridesToChunk(chunk);
+      chunk.dirtyRender = true;
+    }
+  }
+
   sampleTile(wx: number, wy: number, currentTick = 0): TileSample {
     const tx = Math.floor(wx);
     const ty = Math.floor(wy);
@@ -214,6 +244,17 @@ export class ChunkManager {
     const chunk = this.getChunk(cx, cy, currentTick);
     const idx = ly * CHUNK_SIZE + lx;
     const floorOv = this.floorOverrides.get(`${tx},${ty}`) ?? FloorTileKind.None;
+    if (floorOv === FloorTileKind.None && isRiverReclaimed(tx, ty)) {
+      return {
+        wx: tx,
+        wy: ty,
+        tile: TileKind.Meadow,
+        elevation: 1,
+        shoreDist: 0,
+        prop: PropKind.None,
+        charges: 0,
+      };
+    }
     let tile = (chunk.tiles[idx] ?? TileKind.Grass) as TileKind;
     let elevation = chunk.elevation[idx] ?? 1;
     if (floorOv !== FloorTileKind.None) {

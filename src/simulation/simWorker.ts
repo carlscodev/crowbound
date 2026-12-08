@@ -180,6 +180,24 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         sendSnapshot();
         break;
       }
+      case 'reclaimRiver': {
+        if (!engine) break;
+        engine.reclaimRiver(msg.worldX, msg.worldY, msg.radius);
+        sendSnapshot();
+        break;
+      }
+      case 'debugTeleportCitizen': {
+        if (!engine) break;
+        engine.debugTeleportCitizen(msg.citizenId, msg.worldX, msg.worldY);
+        sendSnapshot();
+        break;
+      }
+      case 'debugOrderCitizenTo': {
+        if (!engine) break;
+        engine.debugOrderCitizenTo(msg.citizenId, msg.worldX, msg.worldY);
+        sendSnapshot();
+        break;
+      }
       case 'paintFloor': {
         if (!engine) break;
         engine.paintFloor(msg.floorKind, msg.worldX, msg.worldY, msg.radius ?? 0);

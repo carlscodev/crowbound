@@ -40,6 +40,7 @@ import { HudController } from './ui/hudController.ts';
 import { InspectSheet } from './ui/inspectSheet.ts';
 import { KingdomDrawer } from './ui/kingdomDrawer.ts';
 import { riverSignedDistance } from './world/noise.ts';
+import { isRiverReclaimed } from './world/riverReclaim.ts';
 import { generateWallShapeCells, type WallGridCell } from './world/wallGeometry.ts';
 
 const SPEED_CYCLE = [1, 2, 4, 0] as const;
@@ -85,6 +86,11 @@ declare global {
       demolishAt: (wx: number, wy: number, buildingId?: number) => void;
       clearNatureAt: (wx: number, wy: number, radius?: number) => void;
       sculptTerrain: (mode: SculptMode, wx: number, wy: number, radius?: number) => void;
+      reclaimRiverAt: (wx: number, wy: number, radius?: number) => void;
+      teleportCitizen: (citizenId: number, wx: number, wy: number) => void;
+      orderCitizenTo: (citizenId: number, wx: number, wy: number) => void;
+      riverDistanceAt: (wx: number, wy: number) => number;
+      saveNow: () => Promise<boolean>;
       paintFloor: (floorKind: FloorTileKind, wx: number, wy: number, radius?: number) => void;
       spawnLivestock: (species: LivestockSpecies, wx: number, wy: number) => void;
       toggleSpaceOrbit: () => boolean;
@@ -97,6 +103,12 @@ declare global {
       triggerConversation: () => Promise<boolean>;
       cycleWeather: () => void;
       toggleBuildDock: () => void;
+      getVoiceDebug: () => ReturnType<AmbientAudio['getVoiceDebug']>;
+      getAudioDebug: () => {
+        muted: boolean;
+        context: ReturnType<AmbientAudio['getContextState']>;
+        voice: ReturnType<AmbientAudio['getVoiceDebug']>;
+      };
     };
   }
 }
@@ -197,7 +209,7 @@ async function boot(): Promise<void> {
       if (snap) {
         const distOrigin = Math.hypot(c.x, c.y);
         const rDist = riverSignedDistance(snap.seed, c.x, c.y);
-        const effRiver = distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
+        const effRiver = distOrigin < 8.4 || isRiverReclaimed(c.x, c.y) ? Math.max(rDist, 1.4) : rDist;
         if (effRiver < 0) blocked = true;
         if (!blocked) {
           for (const b of snap.buildings) {
@@ -457,6 +469,10 @@ async function boot(): Promise<void> {
           postWorker({ type: 'sculptTerrain', mode: 'lower', worldX: wpos.wx, worldY: wpos.wy, radius: 3.0 });
           return;
         }
+        if (activeTool === 'reclaim_river') {
+          postWorker({ type: 'reclaimRiver', worldX: wpos.wx, worldY: wpos.wy, radius: 2.6 });
+          return;
+        }
         if (activeTool === 'chop_tree') {
           postWorker({ type: 'clearNatureAt', worldX: wpos.wx, worldY: wpos.wy, radius: 2.2 });
           return;
@@ -527,14 +543,19 @@ async function boot(): Promise<void> {
     hoverWorld = { wx: wp.wx, wz: wp.wy };
   });
 
-  // Tactile drag-to-draw walls, continuous sandbox floor painting & drag-sweep tree clearing!
+  // Tactile drag-to-draw walls, continuous sandbox floor painting, drag-sweep river removal & tree clearing!
   let lastChopX = Number.NaN;
   let lastChopY = Number.NaN;
+  let lastReclaimX = Number.NaN;
+  let lastReclaimY = Number.NaN;
   let lastPaintTx = Number.NaN;
   let lastPaintTy = Number.NaN;
   camera.setPrimaryDragHooks({
     shouldCapture: () =>
-      (activeTool === 'build_wall' || activeTool === 'chop_tree' || toolToFloorKind(activeTool) !== null) &&
+      (activeTool === 'build_wall' ||
+        activeTool === 'chop_tree' ||
+        activeTool === 'reclaim_river' ||
+        toolToFloorKind(activeTool) !== null) &&
       !kingdomDrawer.isOpen() &&
       latestSnapshot !== null,
     onStart: (sx, sy) => {
@@ -545,6 +566,12 @@ async function boot(): Promise<void> {
         lastPaintTx = Math.floor(wp.wx);
         lastPaintTy = Math.floor(wp.wy);
         postWorker({ type: 'paintFloor', floorKind: fk, worldX: wp.wx, worldY: wp.wy, radius: 0 });
+        return;
+      }
+      if (activeTool === 'reclaim_river') {
+        lastReclaimX = wp.wx;
+        lastReclaimY = wp.wy;
+        postWorker({ type: 'reclaimRiver', worldX: wp.wx, worldY: wp.wy, radius: 2.6 });
         return;
       }
       if (activeTool === 'chop_tree') {
@@ -574,6 +601,14 @@ async function boot(): Promise<void> {
           lastPaintTx = tx;
           lastPaintTy = ty;
           postWorker({ type: 'paintFloor', floorKind: fk, worldX: wp.wx, worldY: wp.wy, radius: 0 });
+        }
+        return;
+      }
+      if (activeTool === 'reclaim_river') {
+        if (!Number.isFinite(lastReclaimX) || Math.hypot(wp.wx - lastReclaimX, wp.wy - lastReclaimY) >= 1.2) {
+          lastReclaimX = wp.wx;
+          lastReclaimY = wp.wy;
+          postWorker({ type: 'reclaimRiver', worldX: wp.wx, worldY: wp.wy, radius: 2.6 });
         }
         return;
       }
@@ -609,6 +644,11 @@ async function boot(): Promise<void> {
       if (toolToFloorKind(activeTool) !== null) {
         lastPaintTx = Number.NaN;
         lastPaintTy = Number.NaN;
+        return;
+      }
+      if (activeTool === 'reclaim_river') {
+        lastReclaimX = Number.NaN;
+        lastReclaimY = Number.NaN;
         return;
       }
       if (activeTool === 'chop_tree') {
@@ -936,6 +976,9 @@ async function boot(): Promise<void> {
               ageYears: cit.ageYears,
               emotion: cit.emotion,
               seed: cit.id + conv.activeTurn,
+              worldX: cit.x,
+              worldY: cit.y,
+              speakerId: cit.id,
             });
           }
         }
@@ -951,6 +994,9 @@ async function boot(): Promise<void> {
               ageYears: cit.ageYears,
               emotion: cit.emotion,
               seed: cit.id,
+              worldX: cit.x,
+              worldY: cit.y,
+              speakerId: cit.id,
             });
           }
         }
@@ -1016,6 +1062,8 @@ async function boot(): Promise<void> {
     lastNow = now;
 
     camera.update(dtSec);
+    const focus = camera.getWorldFocus();
+    audio.setListener(focus.wx, focus.wy, camera.yaw, camera.distance);
     hud.setSpaceActive(camera.isInSpace());
     renderer.render(
       latestSnapshot,
@@ -1126,6 +1174,24 @@ async function boot(): Promise<void> {
     sculptTerrain: (mode, wx, wy, radius = 3.4) => {
       postWorker({ type: 'sculptTerrain', mode, worldX: wx, worldY: wy, radius });
     },
+    reclaimRiverAt: (wx, wy, radius = 2.6) => {
+      postWorker({ type: 'reclaimRiver', worldX: wx, worldY: wy, radius });
+    },
+    teleportCitizen: (citizenId, wx, wy) => {
+      postWorker({ type: 'debugTeleportCitizen', citizenId, worldX: wx, worldY: wy });
+    },
+    orderCitizenTo: (citizenId, wx, wy) => {
+      postWorker({ type: 'debugOrderCitizenTo', citizenId, worldX: wx, worldY: wy });
+    },
+    riverDistanceAt: (wx, wy) => {
+      const seed = latestSnapshot?.seed ?? DEFAULT_SEED;
+      return riverSignedDistance(seed, wx, wy);
+    },
+    saveNow: async () => {
+      const state = await requestSerializedState();
+      await saveManager.saveAtomic(state);
+      return true;
+    },
     paintFloor: (floorKind, wx, wy, radius = 0) => {
       postWorker({ type: 'paintFloor', floorKind, worldX: wx, worldY: wy, radius });
     },
@@ -1190,6 +1256,8 @@ async function boot(): Promise<void> {
       const openNow = buildBar.toggle();
       hud.setBuildActive(openNow);
     },
+    getVoiceDebug: () => audio.getVoiceDebug(),
+    getAudioDebug: () => ({ muted: audio.isMuted(), context: audio.getContextState(), voice: audio.getVoiceDebug() }),
   };
 }
 

@@ -6,9 +6,11 @@
  */
 
 const VOICE_IDS: Record<string, string> = {
-  male: 'pNInz6obpgDQGcFmaJgB',   // Adam
-  female: 'EXAVITQu4vr4xnSDxMaL', // Sarah
-  child: 'jsCqWAovK2LkecY7zXl4',  // Freya (light bright pitch)
+  male: 'bIHbv24MWmeRgasZH58o',   // Will - relaxed, warm villager
+  male2: 'IKne3meq5aSn9XLyUdCD',  // Charlie - energetic
+  female: 'EXAVITQu4vr4xnSDxMaL', // Sarah - mature, clear
+  female2: 'cgSgspJ2msm6clMCkdW9',// Jessica - playful, bright
+  child: 'FGY2WhTYpPnrIDTdsKH5',  // Laura - young, quirky
 };
 
 function corsHeaders(): Record<string, string> {
@@ -34,10 +36,10 @@ export async function POST(request: Request): Promise<Response> {
   const apiKey = headerKey || (process.env.ELEVENLABS_API_KEY || '').trim();
 
   if (!apiKey) {
-    return Response.json(
-      { error: 'ELEVENLABS_API_KEY not configured yet. Using offline Simlish voice synthesizer.' },
-      { status: 503, headers: corsHeaders() },
-    );
+    return new Response(null, {
+      status: 204,
+      headers: { ...corsHeaders(), 'X-TTS-Fallback': 'no_key' },
+    });
   }
 
   let body: SpeakRequestBody;
@@ -75,6 +77,12 @@ export async function POST(request: Request): Promise<Response> {
     });
 
     if (!upstream.ok) {
+      if (upstream.status === 401 || upstream.status === 402 || upstream.status === 429) {
+        return new Response(null, {
+          status: 204,
+          headers: { ...corsHeaders(), 'X-TTS-Fallback': 'quota_or_auth' },
+        });
+      }
       return Response.json(
         { error: `ElevenLabs upstream ${upstream.status}` },
         { status: upstream.status, headers: corsHeaders() },

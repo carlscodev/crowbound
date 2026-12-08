@@ -35,7 +35,7 @@ export class DioramaCamera {
   pitch = DEFAULT_PITCH;
 
   readonly minDistance = 10.5;
-  readonly maxDistance = 220;
+  readonly maxDistance = 104;
   readonly minPitch = 0.44;
   readonly maxPitch = 1.18;
 

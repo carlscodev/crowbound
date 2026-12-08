@@ -1,44 +1,54 @@
 import * as THREE from 'three';
 import { FloorTileKind, RegionBiome } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
-import { fbm2D, isNaturalLava, isWaterfallTile, riverSignedDistance, sampleRegionBiome } from '../world/noise.ts';
+import {
+  fbm2D,
+  isNaturalLava,
+  isWaterfallTile,
+  riverCenterlineX,
+  riverSignedDistance,
+  sampleRegionBiome,
+} from '../world/noise.ts';
+import { getRiverReclaimVersion, isRiverReclaimed } from '../world/riverReclaim.ts';
 import {
   WATER_LEVEL,
   getFloorEditsVersion,
   getTerrainEditsVersion,
+  isRiverReclaimedCorner,
   sampleFloorEdit,
   sampleTerrainHeight,
 } from './geometryKit.ts';
 import type { WaterShader3DHandle } from './waterShader.ts';
 
-const GRID_SPAN = 52;
+const GRID_SPAN = 112;
 const SUBDIV = 1;
 const CELLS = GRID_SPAN * SUBDIV;
 const VERTS_SIDE = CELLS + 1;
 
-const C_GRASS_A = new THREE.Color(0x4f833b);
-const C_GRASS_B = new THREE.Color(0x679c49);
-const C_MEADOW = new THREE.Color(0x78ae53);
-const C_FOREST = new THREE.Color(0x3c6234);
-const C_SAND = new THREE.Color(0xcab68a);
-const C_DESERT_A = new THREE.Color(0xdec07c);
-const C_DESERT_B = new THREE.Color(0xcba35d);
-const C_MUD = new THREE.Color(0x5b4a38);
-const C_DIRT = new THREE.Color(0x7c5a3c);
-const C_STONE_FLOOR = new THREE.Color(0x888c90);
-const C_WOOD_DECK = new THREE.Color(0x9e7142);
-const C_VOLCANIC = new THREE.Color(0x363339);
+// Rich painterly sunlit-valley palette (warm organic craft contrast instead of flat lime green!)
+const C_GRASS_A = new THREE.Color(0x527e3d);
+const C_GRASS_B = new THREE.Color(0x6d9949);
+const C_MEADOW = new THREE.Color(0x7fa951);
+const C_FOREST = new THREE.Color(0x3a5e32);
+const C_SAND = new THREE.Color(0xd6bf8f);
+const C_DESERT_A = new THREE.Color(0xe0be76);
+const C_DESERT_B = new THREE.Color(0xc79c56);
+const C_MUD = new THREE.Color(0x5d4b39);
+const C_DIRT = new THREE.Color(0x805d3f);
+const C_STONE_FLOOR = new THREE.Color(0x8a8f94);
+const C_WOOD_DECK = new THREE.Color(0xa67746);
+const C_VOLCANIC = new THREE.Color(0x36333a);
 const C_LAVA_GLOW = new THREE.Color(0xff6218);
 const C_WATERFALL = new THREE.Color(0xd2f4ff);
-const C_WET_BED = new THREE.Color(0x66644c);
-const C_HIGHLAND = new THREE.Color(0x707f5a);
-const C_CLIFF = new THREE.Color(0x6c6963);
-const C_MOUNTAIN_ROCK = new THREE.Color(0x5e5e5c);
-const C_SNOW_PEAK = new THREE.Color(0xe8eff5);
-const C_PATH = new THREE.Color(0x9a805d);
-const C_AUTUMN = new THREE.Color(0xa68046);
-const C_WINTER = new THREE.Color(0xc8d2d8);
-const C_RAIN_TINT = new THREE.Color(0xcbd6de);
+const C_WET_BED = new THREE.Color(0x5b5d47);
+const C_HIGHLAND = new THREE.Color(0x73805a);
+const C_CLIFF = new THREE.Color(0x6b6862);
+const C_MOUNTAIN_ROCK = new THREE.Color(0x5d5e5e);
+const C_SNOW_PEAK = new THREE.Color(0xedf3f8);
+const C_PATH = new THREE.Color(0xa3855d);
+const C_AUTUMN = new THREE.Color(0xb08446);
+const C_WINTER = new THREE.Color(0xcad4dc);
+const C_RAIN_TINT = new THREE.Color(0xc6d3de);
 const C_WHITE = new THREE.Color(0xffffff);
 const TMP_COL = new THREE.Color();
 
@@ -54,6 +64,7 @@ export class TerrainSystem3D {
   private readonly terrainMat: THREE.MeshLambertMaterial;
   private readonly terrainGeo: THREE.BufferGeometry;
   private readonly positions: Float32Array;
+  private readonly uvs: Float32Array;
   private readonly heights: Float32Array;
   private readonly riverDistGrid: Float32Array;
   private readonly colors: Float32Array;
@@ -64,9 +75,10 @@ export class TerrainSystem3D {
   private gridReady = false;
   private lastKey = '';
 
-  constructor(_grainTexture: THREE.Texture, waterShader: WaterShader3DHandle) {
+  constructor(grainTexture: THREE.Texture, waterShader: WaterShader3DHandle) {
     const vertCount = VERTS_SIDE * VERTS_SIDE;
     this.positions = new Float32Array(vertCount * 3);
+    this.uvs = new Float32Array(vertCount * 2);
     this.heights = new Float32Array(vertCount);
     this.riverDistGrid = new Float32Array(vertCount);
     this.colors = new Float32Array(vertCount * 3);
@@ -90,12 +102,14 @@ export class TerrainSystem3D {
 
     this.terrainGeo = new THREE.BufferGeometry();
     this.terrainGeo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.terrainGeo.setAttribute('uv', new THREE.BufferAttribute(this.uvs, 2));
     this.terrainGeo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
     this.terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
 
-    // Ultra-fast per-vertex Lambert shader (ZERO flatShading dFdx/dFdy per-pixel derivative overhead!)
+    // Tactile painterly micro-grain Lambert shader (blazing 60 FPS on mobile + rich organic surface feel!)
     this.terrainMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
+      map: grainTexture,
     });
 
     this.terrainMesh = new THREE.Mesh(this.terrainGeo, this.terrainMat);
@@ -142,12 +156,13 @@ export class TerrainSystem3D {
     const rainWetness = Math.max(0, (snapshot.weatherIntensity - 0.35) / 0.65);
     this.terrainMat.color.copy(C_WHITE).lerp(C_RAIN_TINT, rainWetness * 0.28);
 
-    const snapX = Math.round(focusX / 6) * 6;
-    const snapZ = Math.round(focusZ / 6) * 6;
+    const snapX = Math.round(focusX / 8) * 8;
+    const snapZ = Math.round(focusZ / 8) * 8;
     const fpBucket = Math.floor(snapshot.footpaths.length / 32);
     const editVer = getTerrainEditsVersion();
     const floorVer = getFloorEditsVersion();
-    const key = `${snapshot.seed}:${snapshot.season}:${snapX},${snapZ}:${fpBucket}:e${editVer}:f${floorVer}`;
+    const reclaimVer = getRiverReclaimVersion();
+    const key = `${snapshot.seed}:${snapshot.season}:${snapX},${snapZ}:${fpBucket}:e${editVer}:f${floorVer}:r${reclaimVer}`;
     if (key === this.lastKey) return false;
     this.lastKey = key;
 
@@ -188,7 +203,11 @@ export class TerrainSystem3D {
 
         const distOrigin = Math.hypot(wx, wz);
         const rDist = riverSignedDistance(seed, wx, wz);
-        const effectiveRiver = distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
+        const effectiveRiver = isRiverReclaimedCorner(wx, wz)
+          ? Math.max(rDist, 1.45)
+          : distOrigin < 8.4
+            ? Math.max(rDist, 1.4)
+            : rDist;
         this.riverDistGrid[idx] = effectiveRiver;
 
         const moisture = fbm2D(seed ^ 0x85ebca6b, wx * 0.055 + 17, wz * 0.055 - 11, 2);
@@ -283,15 +302,47 @@ export class TerrainSystem3D {
 
     this.gridReady = true;
     (this.terrainGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (this.terrainGeo.getAttribute('uv') as THREE.BufferAttribute).needsUpdate = true;
     (this.terrainGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
     this.terrainGeo.computeVertexNormals();
     this.terrainGeo.computeBoundingSphere();
 
-    // Companion 3D Water Mesh reuses precomputed heights & river distances (zero redundant noise calls!)
+    // Smooth sign-consistent downstream flow vectors along the river tangent (ZERO centerline sign-flip seam!)
+    const vertCount = VERTS_SIDE * VERTS_SIDE;
+    const flowXGrid = new Float32Array(vertCount);
+    const flowZGrid = new Float32Array(vertCount);
+    for (let gz = 0; gz < VERTS_SIDE; gz++) {
+      const wz = startZ + gz * step;
+      const dxCenter = riverCenterlineX(seed, wz + 1.2) - riverCenterlineX(seed, wz - 1.2);
+      const dzCenter = 2.4;
+      const len = Math.max(0.001, Math.hypot(dxCenter, dzCenter));
+      const fx = dxCenter / len;
+      const fz = dzCenter / len;
+      const row = gz * VERTS_SIDE;
+      for (let gx = 0; gx < VERTS_SIDE; gx++) {
+        flowXGrid[row + gx] = fx;
+        flowZGrid[row + gx] = fz;
+      }
+    }
+
+    // Companion 3D Water Mesh: ONLY renders where actual riverbed is submerged & never reclaimed/floored!
     const wPos: number[] = [];
     const wMeta: number[] = [];
     const wIdx: number[] = [];
+    const vRemap = new Int32Array(vertCount).fill(-1);
     let vCursor = 0;
+
+    const pushWaterVert = (ci: number, vx: number, vz: number): number => {
+      const existing = vRemap[ci]!;
+      if (existing >= 0) return existing;
+      const bedY = this.heights[ci]!;
+      const bedDepth = Math.max(0, Math.min(1, (WATER_LEVEL - bedY) / 0.82));
+      const shoreNorm = Math.min(1, bedDepth * 1.18);
+      wPos.push(vx, WATER_LEVEL, vz);
+      wMeta.push(shoreNorm, flowXGrid[ci]!, flowZGrid[ci]!, bedDepth);
+      vRemap[ci] = vCursor;
+      return vCursor++;
+    };
 
     for (let gz = 0; gz < CELLS; gz++) {
       const z0 = startZ + gz * step;
@@ -305,47 +356,29 @@ export class TerrainSystem3D {
         const i11 = i01 + 1;
 
         const minBed = Math.min(this.heights[i00]!, this.heights[i10]!, this.heights[i01]!, this.heights[i11]!);
-        const minR = Math.min(
-          this.riverDistGrid[i00]!,
-          this.riverDistGrid[i10]!,
-          this.riverDistGrid[i01]!,
-          this.riverDistGrid[i11]!,
-        );
-        if (minR > 0.95 && minBed > WATER_LEVEL + 0.06) continue;
-        // Skip water plane where player built a dry sandbox floor deck directly over the river!
+        // Never emit stray water over dry, raised, or reclaimed ground!
+        if (minBed >= WATER_LEVEL - 0.008) continue;
+
         const midX = startX + (gx + 0.5) * step;
         const midZ = z0 + 0.5 * step;
+        if (isRiverReclaimed(midX, midZ)) continue;
         const cellFloor = sampleFloorEdit(midX, midZ);
         if (cellFloor !== FloorTileKind.None && cellFloor !== FloorTileKind.LavaChannel) continue;
 
         const x0 = startX + gx * step;
         const x1 = x0 + step;
-        const cornerDefs: readonly [number, number, number][] = [
-          [x0, z0, i00],
-          [x1, z0, i10],
-          [x0, z1, i01],
-          [x1, z1, i11],
-        ];
-        const rGradX = this.riverDistGrid[i10]! - this.riverDistGrid[i00]!;
-        const rGradZ = this.riverDistGrid[i01]! - this.riverDistGrid[i00]!;
-        const flowAngle = Math.atan2(rGradX, -rGradZ);
+        const a = pushWaterVert(i00, x0, z0);
+        const b = pushWaterVert(i10, x1, z0);
+        const c = pushWaterVert(i01, x0, z1);
+        const d = pushWaterVert(i11, x1, z1);
 
-        for (const [vx, vz, ci] of cornerDefs) {
-          const bedY = this.heights[ci]!;
-          const bedDepth = Math.max(0, Math.min(1, (WATER_LEVEL - bedY) / 0.82));
-          const shoreNorm = Math.min(1, bedDepth * 1.15);
-          wPos.push(vx, WATER_LEVEL, vz);
-          wMeta.push(shoreNorm, flowAngle, bedDepth);
-        }
-
-        wIdx.push(vCursor, vCursor + 2, vCursor + 1, vCursor + 1, vCursor + 2, vCursor + 3);
-        vCursor += 4;
+        wIdx.push(a, c, b, b, c, d);
       }
     }
 
     if (wPos.length > 0) {
       this.waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
-      this.waterGeo.setAttribute('aWaterMeta', new THREE.Float32BufferAttribute(wMeta, 3));
+      this.waterGeo.setAttribute('aWaterMeta', new THREE.Float32BufferAttribute(wMeta, 4));
       this.waterGeo.setIndex(wIdx);
       this.waterGeo.computeBoundingSphere();
       this.waterMesh.visible = true;

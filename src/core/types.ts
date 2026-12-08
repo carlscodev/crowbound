@@ -49,6 +49,8 @@ export interface CitizenSnapshot {
   role: RoleId;
   x: number;
   y: number;
+  targetX: number;
+  targetY: number;
   facing: number;
   animPhase: number;
   actionSwing: number;
@@ -73,6 +75,7 @@ export interface CitizenSnapshot {
   activity: CitizenActivity;
   activityPhase: number;
   waterLevel: number;
+  swimming: boolean;
   benchId: number;
   ageYears: number;
   lifeStage: LifeStage;
@@ -191,6 +194,7 @@ export interface RaiderSnapshot {
   lootType: number;
   lootQty: number;
   state: number;
+  swimming: boolean;
 }
 
 export interface CarriageSnapshot {
@@ -277,6 +281,11 @@ export interface TerrainEditCell {
   tx: number;
   ty: number;
   delta: number;
+}
+
+export interface RiverReclaimCell {
+  x: number;
+  y: number;
 }
 
 export interface TheaterSnapshot {
@@ -393,6 +402,7 @@ export interface WorldSnapshot {
   theaters: TheaterSnapshot[];
   footpaths: FootpathCell[];
   terrainEdits: TerrainEditCell[];
+  riverReclaim: RiverReclaimCell[];
   floorEdits: FloorEditCell[];
   clearedProps: ClearedPropEntry[];
   chronicle: ChronicleEntry[];
@@ -477,6 +487,7 @@ export interface SerializedSimState {
   weatherIntensity?: number;
   windAngle?: number;
   terrainEditsJson?: string;
+  riverReclaimJson?: string;
   floorEditsJson?: string;
   livestockJson?: string;
   firesJson?: string;
@@ -524,6 +535,9 @@ export type WorkerInMessage =
   | { type: 'demolishAt'; worldX: number; worldY: number; buildingId?: number }
   | { type: 'clearNatureAt'; worldX: number; worldY: number; radius?: number }
   | { type: 'sculptTerrain'; mode: SculptMode; worldX: number; worldY: number; radius: number }
+  | { type: 'reclaimRiver'; worldX: number; worldY: number; radius: number }
+  | { type: 'debugTeleportCitizen'; citizenId: number; worldX: number; worldY: number }
+  | { type: 'debugOrderCitizenTo'; citizenId: number; worldX: number; worldY: number }
   | { type: 'paintFloor'; floorKind: FloorTileKind; worldX: number; worldY: number; radius?: number }
   | { type: 'spawnLivestock'; species?: LivestockSpecies; worldX?: number; worldY?: number }
   | { type: 'cycleWeather' }

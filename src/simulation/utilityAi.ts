@@ -161,6 +161,42 @@ function findNearestGateToPath(
   return best;
 }
 
+function findNearestBridgeToPath(
+  ecs: EcsWorld,
+  cx: number,
+  cy: number,
+  tx: number,
+  ty: number,
+): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Bridge) {
+      const bx = ecs.bldX[b] ?? 0;
+      const by = ecs.bldY[b] ?? 0;
+      const dSelf = Math.hypot(bx - cx, by - cy);
+      if (dSelf > 8.5) continue;
+      const score = dSelf + Math.hypot(bx - tx, by - ty) * 0.85;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: bx, y: by };
+      }
+    }
+  }
+  return best;
+}
+
+function hasActiveRaiderNear(ecs: EcsWorld, wx: number, wy: number, maxDist: number): boolean {
+  const maxD2 = maxDist * maxDist;
+  for (let r = 0; r < ecs.raiderCount; r++) {
+    if ((ecs.raiderActive[r] ?? 0) === 0 || (ecs.raiderState[r] ?? 0) === 4) continue;
+    const dx = (ecs.raiderX[r] ?? 0) - wx;
+    const dy = (ecs.raiderY[r] ?? 0) - wy;
+    if (dx * dx + dy * dy <= maxD2) return true;
+  }
+  return false;
+}
+
 function findNearestDryLand(
   ecs: EcsWorld,
   chunks: ChunkManager,
@@ -187,6 +223,57 @@ function findNearestDryLand(
       }
     }
     if (best) return best;
+  }
+  return null;
+}
+
+/** Widest stretch of open water a villager will commit to swimming in one go (metres). */
+const MAX_SWIM_SPAN = 16;
+/** If a finished bridge sits this close to the route, villagers walk to it instead of swimming. */
+const BRIDGE_PREFERENCE_RADIUS = 13;
+
+function hasBridgeNear(ecs: EcsWorld, ax: number, ay: number, bx: number, by: number, radius: number): boolean {
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 0 || (ecs.bldKind[b] ?? 0) !== BuildingKind.Bridge) continue;
+    const px = ecs.bldX[b] ?? 0;
+    const py = ecs.bldY[b] ?? 0;
+    if (Math.hypot(px - ax, py - ay) <= radius || Math.hypot(px - bx, py - by) <= radius) return true;
+  }
+  return false;
+}
+
+/**
+ * Marches from (x,y) toward (tx,ty) and returns the first dry, walkable point on the FAR side
+ * of the water it crossed. Null when the water is too wide to commit to or the target itself
+ * is unreachable land. Works both from the bank (planning a crossing) and mid-river (finishing one).
+ */
+function findSwimExit(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  x: number,
+  y: number,
+  tx: number,
+  ty: number,
+  tick: number,
+): { x: number; y: number } | null {
+  const dx = tx - x;
+  const dy = ty - y;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.05) return null;
+  const ux = dx / len;
+  const uy = dy / len;
+  const limit = MAX_SWIM_SPAN;
+  let sawWater = false;
+  for (let d = 0.5; d <= limit; d += 0.5) {
+    const px = x + ux * d;
+    const py = y + uy * d;
+    if (chunks.isWater(px, py, tick)) {
+      sawWater = true;
+      continue;
+    }
+    if (sawWater && isWalkableOrBridge(ecs, chunks, px, py, tick)) {
+      return { x: px, y: py };
+    }
   }
   return null;
 }
@@ -864,7 +951,9 @@ export function stepCitizensSimulation(
       (tick + c) % 16 === 0 &&
       ((ecs.needHunger[c] ?? 80) < 24 || (ecs.needFatigue[c] ?? 80) < 22 || wantsBedtime);
     const shouldReeval =
-      !onExpedition && (intentExpired || urgentNeed || (arrivedAtTarget && (tick + c) % 24 === 0));
+      !onExpedition &&
+      (ecs.citizenSwimming[c] ?? 0) === 0 &&
+      (intentExpired || urgentNeed || (arrivedAtTarget && (tick + c) % 24 === 0));
 
     if (shouldReeval) {
       // Check nearby raiders first (highest threat), then wolves
@@ -1212,18 +1301,46 @@ export function stepCitizensSimulation(
           case IntentionId.Pasear:
           default: {
             const roll = nextCitizenRand(ecs, c);
+            const brave = ecs.traitBrave[c] ?? 50;
             const scoutAng = nextCitizenRand(ecs, c) * Math.PI * 2;
             const scoutDist =
-              roll < 0.35 && (ecs.traitBrave[c] ?? 50) >= 48
+              roll < 0.35 && brave >= 48
                 ? palisadeRadius + 4 + nextCitizenRand(ecs, c) * 9
                 : 2.2 + nextCitizenRand(ecs, c) * Math.max(5.5, palisadeRadius + 1.0);
             const sx = hallPos.x + Math.cos(scoutAng) * scoutDist;
             const sy = hallPos.y + Math.sin(scoutAng) * scoutDist;
-            if (isWalkableOrBridge(ecs, chunks, sx, sy, tick)) {
-              ecs.citizenTargetX[c] = sx;
-              ecs.citizenTargetY[c] = sy;
+            let wanderX = sx;
+            let wanderY = sy;
+            let reachable = isWalkableOrBridge(ecs, chunks, sx, sy, tick);
+            if (!reachable) {
+              // Brave villagers will swim for the far bank to explore it; timid ones look for dry ground.
+              const exit = brave >= 52 ? findSwimExit(ecs, chunks, cx, cy, sx, sy, tick) : null;
+              if (exit) {
+                wanderX = exit.x;
+                wanderY = exit.y;
+                reachable = true;
+                if (nextCitizenRand(ecs, c) < 0.4) {
+                  ecs.memories.addCitizenMemory(c, tick, MemoryKind.ScoutDiscovery, -1, 3, Math.round(scoutDist));
+                }
+              } else {
+                for (let attempt = 0; attempt < 3; attempt++) {
+                  const altAng = scoutAng + (attempt + 1) * 1.9;
+                  const ax = hallPos.x + Math.cos(altAng) * scoutDist;
+                  const ay = hallPos.y + Math.sin(altAng) * scoutDist;
+                  if (isWalkableOrBridge(ecs, chunks, ax, ay, tick)) {
+                    wanderX = ax;
+                    wanderY = ay;
+                    reachable = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (reachable) {
+              ecs.citizenTargetX[c] = wanderX;
+              ecs.citizenTargetY[c] = wanderY;
               if (roll < 0.35) {
-                chunks.ensureRegion(sx, sy, 1, tick);
+                chunks.ensureRegion(wanderX, wanderY, 1, tick);
                 if (nextCitizenRand(ecs, c) < 0.25) {
                   ecs.memories.addCitizenMemory(c, tick, MemoryKind.ScoutDiscovery, -1, 3, Math.round(scoutDist));
                 }
@@ -1235,36 +1352,107 @@ export function stepCitizensSimulation(
       }
     }
 
-    // 3. Water-Escape Safety Net + Soft Physical Separation + Smooth Multi-Angle Steering + Bridge Crossing!
+    // 3. True River Swimming + Soft Physical Separation + Bridge & Gate Routing (Zero Riverbank Pileups!)
+    const curIntentNow = (ecs.citizenIntention[c] ?? IntentionId.Pasear) as IntentionId;
+    const rawTx = ecs.citizenTargetX[c] ?? cx;
+    const rawTy = ecs.citizenTargetY[c] ?? cy;
+    const routed = computeWallAwareWaypoint(ecs, cx, cy, rawTx, rawTy, {
+      allowGates: true,
+      allowMiniGates: true,
+      blockedByMiniFence: false,
+    });
+    const tx = routed.wx;
+    const ty = routed.wy;
+    const dx = tx - cx;
+    const dy = ty - cy;
+    const dist = Math.hypot(dx, dy);
+    const goalDist = Math.hypot(rawTx - cx, rawTy - cy);
+    const targetIsCombat = curIntentNow === IntentionId.Pelear && hasActiveRaiderNear(ecs, rawTx, rawTy, 7.5);
     const currentlyInWater = chunks.isWater(cx, cy, tick) && !isOnBridge(ecs, cx, cy);
+
     if (currentlyInWater) {
-      // Immediately rescue any citizen touching water onto the closest dry bank tile!
-      const dry = findNearestDryLand(ecs, chunks, cx, cy, tick);
-      const escX = dry ? dry.x : hallPos.x;
-      const escY = dry ? dry.y : hallPos.y;
+      // Villagers SWIM directly toward raiders in the river, toward the far bank of their errand, or onto dry shore!
+      ecs.citizenSwimming[c] = 1;
+      let escX: number;
+      let escY: number;
+      if (targetIsCombat) {
+        escX = tx;
+        escY = ty;
+      } else if (isWalkableOrBridge(ecs, chunks, rawTx, rawTy, tick)) {
+        // The errand itself is dry ground: swim straight for it and climb out there.
+        escX = rawTx;
+        escY = rawTy;
+      } else {
+        let ahead = findSwimExit(ecs, chunks, cx, cy, rawTx, rawTy, tick);
+        if (!ahead) {
+          // Errand changed or the goal sits in water: keep the stroke going toward the bank ahead.
+          const hx = ecs.citizenVx[c] ?? 0;
+          const hy = ecs.citizenVy[c] ?? 0;
+          const hl = Math.hypot(hx, hy);
+          if (hl > 0.01) {
+            ahead = findSwimExit(
+              ecs,
+              chunks,
+              cx,
+              cy,
+              cx + (hx / hl) * MAX_SWIM_SPAN,
+              cy + (hy / hl) * MAX_SWIM_SPAN,
+              tick,
+            );
+          }
+        }
+        const dry = ahead ?? findNearestDryLand(ecs, chunks, cx, cy, tick);
+        escX = dry ? dry.x : hallPos.x;
+        escY = dry ? dry.y : hallPos.y;
+      }
       const edx = escX - cx;
       const edy = escY - cy;
       const edist = Math.hypot(edx, edy);
-      if (edist > 0.05) {
-        const escStep = Math.min(edist, 2.55 * SIM_DT);
-        cx += (edx / edist) * escStep;
-        cy += (edy / edist) * escStep;
-        ecs.citizenX[c] = cx;
-        ecs.citizenY[c] = cy;
-        ecs.citizenVx[c] = (edx / edist) * 2.55;
-        ecs.citizenVy[c] = (edy / edist) * 2.55;
-        ecs.citizenFacing[c] = edx >= 0 ? 1 : -1;
-        ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + escStep * 5.0) % (Math.PI * 2);
-        if ((tick + c) % 7 === 0) ecs.spawnWaterRipple(cx, cy, tick, 0.85);
+      if (edist > 0.08) {
+        const swimSpeed = chunks.isDeepWater(cx, cy, tick) ? 1.24 : 1.50;
+        const escStep = Math.min(edist, swimSpeed * SIM_DT);
+        const snx = cx + (edx / edist) * escStep;
+        const sny = cy + (edy / edist) * escStep;
+        const sTile = chunks.sampleTile(snx, sny, tick);
+        if (!isBlockedByPalisade(ecs, snx, sny) && sTile.tile !== TileKind.Cliff && sTile.tile !== TileKind.Lava) {
+          cx = snx;
+          cy = sny;
+          ecs.citizenX[c] = cx;
+          ecs.citizenY[c] = cy;
+          ecs.citizenVx[c] = (edx / edist) * swimSpeed;
+          ecs.citizenVy[c] = (edy / edist) * swimSpeed;
+          ecs.citizenFacing[c] = edx >= 0 ? 1 : -1;
+          ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + escStep * 4.6) % (Math.PI * 2);
+          ecs.citizenActivity[c] = CitizenActivity.None;
+          if ((tick + c) % 4 === 0) ecs.spawnWaterRipple(cx, cy, tick, 0.84);
+        } else {
+          const dry = findNearestDryLand(ecs, chunks, cx, cy, tick);
+          if (dry) {
+            const ddx = dry.x - cx;
+            const ddy = dry.y - cy;
+            const dlen = Math.max(0.01, Math.hypot(ddx, ddy));
+            cx += (ddx / dlen) * Math.min(dlen, 1.45 * SIM_DT);
+            cy += (ddy / dlen) * Math.min(dlen, 1.45 * SIM_DT);
+            ecs.citizenX[c] = cx;
+            ecs.citizenY[c] = cy;
+          }
+        }
+      }
+      if (ecs.citizenHasTorch[c] === 1) {
+        ecs.citizenHasTorch[c] = 0;
+        if ((ecs.citizenHeldItem[c] ?? 0) === HeldItemKind.Torch) {
+          ecs.citizenHeldItem[c] = HeldItemKind.None;
+        }
       }
       if (!chunks.isWater(cx, cy, tick)) {
-        // Once safely ashore, re-pick a fresh dry errand immediately
-        ecs.citizenIntentUntil[c] = 0;
+        ecs.citizenSwimming[c] = 0;
+        if (!targetIsCombat && !onExpedition) ecs.citizenIntentUntil[c] = 0;
       }
       syncCitizenHeldItem(ecs, c, isNight);
       ecs.citizenEmotion[c] = computeCitizenEmotion(ecs, c, tick);
       continue;
     }
+    ecs.citizenSwimming[c] = 0;
 
     let sepX = 0;
     let sepY = 0;
@@ -1282,20 +1470,6 @@ export function stepCitizensSimulation(
       }
     }
 
-    const rawTx = ecs.citizenTargetX[c] ?? cx;
-    const rawTy = ecs.citizenTargetY[c] ?? cy;
-    const routed = computeWallAwareWaypoint(ecs, cx, cy, rawTx, rawTy, {
-      allowGates: true,
-      allowMiniGates: true,
-      blockedByMiniFence: false,
-    });
-    const tx = routed.wx;
-    const ty = routed.wy;
-    const dx = tx - cx;
-    const dy = ty - cy;
-    const dist = Math.hypot(dx, dy);
-    const goalDist = Math.hypot(rawTx - cx, rawTy - cy);
-
     if (dist > 0.42) {
       const role = (ecs.citizenRole[c] ?? 0) as RoleId;
       const isChosen = (ecs.citizenChosen[c] ?? 0) === 1;
@@ -1306,6 +1480,7 @@ export function stepCitizensSimulation(
       const nx = cx + (ux * step + sepX * SIM_DT);
       const ny = cy + (uy * step + sepY * SIM_DT);
       const wallAhead = isBlockedByPalisade(ecs, nx, ny);
+      const waterAhead = chunks.isWater(nx, ny, tick) && !isOnBridge(ecs, nx, ny);
 
       if (!wallAhead && isWalkableOrBridge(ecs, chunks, nx, ny, tick)) {
         cx = nx;
@@ -1326,8 +1501,94 @@ export function stepCitizensSimulation(
         if ((tick + c) % 12 === 0 && Math.hypot(cx - hallPos.x, cy - hallPos.y) < palisadeRadius + 8) {
           ecs.stepFootpath(cx, cy);
         }
+      } else if (!wallAhead && waterAhead) {
+        // Deliberate river crossing: dive in & swim to fight raiders in/across water OR reach far-bank errands!
+        const swimTarget =
+          targetIsCombat || onExpedition
+            ? { x: tx, y: ty }
+            : isWalkableOrBridge(ecs, chunks, rawTx, rawTy, tick)
+              ? findSwimExit(ecs, chunks, cx, cy, rawTx, rawTy, tick)
+              : null;
+        const preferBridge =
+          !targetIsCombat && swimTarget ? hasBridgeNear(ecs, cx, cy, rawTx, rawTy, BRIDGE_PREFERENCE_RADIUS) : false;
+
+        if (swimTarget && !preferBridge) {
+          const swimSpeed = chunks.isDeepWater(nx, ny, tick) ? 1.24 : 1.50;
+          const diveStep = Math.min(dist, swimSpeed * SIM_DT);
+          cx = cx + ux * diveStep;
+          cy = cy + uy * diveStep;
+          ecs.citizenX[c] = cx;
+          ecs.citizenY[c] = cy;
+          ecs.citizenVx[c] = ux * swimSpeed;
+          ecs.citizenVy[c] = uy * swimSpeed;
+          ecs.citizenFacing[c] = ux >= 0 ? 1 : -1;
+          ecs.citizenSwimming[c] = 1;
+          if (!targetIsCombat && !onExpedition) {
+            // Land the errand on the far bank, so arrival resolves over there.
+            ecs.citizenTargetX[c] = swimTarget.x;
+            ecs.citizenTargetY[c] = swimTarget.y;
+          }
+          ecs.citizenActivity[c] = CitizenActivity.None;
+          ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + diveStep * 4.6) % (Math.PI * 2);
+          if (ecs.citizenHasTorch[c] === 1) {
+            ecs.citizenHasTorch[c] = 0;
+            if ((ecs.citizenHeldItem[c] ?? 0) === HeldItemKind.Torch) {
+              ecs.citizenHeldItem[c] = HeldItemKind.None;
+            }
+          }
+          ecs.spawnWaterRipple(cx, cy, tick, 0.82);
+          syncCitizenHeldItem(ecs, c, isNight);
+          ecs.citizenEmotion[c] = computeCitizenEmotion(ecs, c, tick);
+          continue;
+        }
+        // Prefer walking to nearby Bridge if one exists along the route
+        const bridge = preferBridge ? findNearestBridgeToPath(ecs, cx, cy, rawTx, rawTy) : null;
+        if (bridge && Math.hypot(bridge.x - cx, bridge.y - cy) > 0.65) {
+          const bAng = Math.atan2(bridge.y - cy, bridge.x - cx);
+          const bx = cx + Math.cos(bAng) * step;
+          const by = cy + Math.sin(bAng) * step;
+          if (!isBlockedByPalisade(ecs, bx, by) && isWalkableOrBridge(ecs, chunks, bx, by, tick)) {
+            cx = bx;
+            cy = by;
+            ecs.citizenX[c] = cx;
+            ecs.citizenY[c] = cy;
+            ecs.citizenVx[c] = Math.cos(bAng) * baseSpeed;
+            ecs.citizenVy[c] = Math.sin(bAng) * baseSpeed;
+            ecs.citizenFacing[c] = Math.cos(bAng) >= 0 ? 1 : -1;
+            ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + step * 4.8) % (Math.PI * 2);
+            syncCitizenHeldItem(ecs, c, isNight);
+            ecs.citizenEmotion[c] = computeCitizenEmotion(ecs, c, tick);
+            continue;
+          }
+        }
+        // Casual stroll touched shoreline -> slide smoothly or pick a dry errand (never stall on bank!)
+        const steerAng = Math.atan2(uy, ux);
+        const slideSign = c % 2 === 0 ? 1 : -1;
+        let slid = false;
+        for (const off of [0.85 * slideSign, -0.85 * slideSign, 1.5 * slideSign, -1.5 * slideSign]) {
+          const sx = cx + Math.cos(steerAng + off) * step;
+          const sy = cy + Math.sin(steerAng + off) * step;
+          if (!isBlockedByPalisade(ecs, sx, sy) && isWalkableOrBridge(ecs, chunks, sx, sy, tick)) {
+            cx = sx;
+            cy = sy;
+            ecs.citizenX[c] = cx;
+            ecs.citizenY[c] = cy;
+            ecs.citizenVx[c] = Math.cos(steerAng + off) * baseSpeed * 0.85;
+            ecs.citizenVy[c] = Math.sin(steerAng + off) * baseSpeed * 0.85;
+            ecs.citizenFacing[c] = Math.cos(steerAng + off) >= 0 ? 1 : -1;
+            ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + step * 4.5) % (Math.PI * 2);
+            slid = true;
+            break;
+          }
+        }
+        if (!slid) {
+          const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
+          ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 4.2;
+          ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 4.2;
+          ecs.citizenIntentUntil[c] = tick + 16;
+        }
       } else {
-        // Gate-aware wall detour + smooth tangential slide around palisades, riverbanks & cliffs!
+        // Gate-aware wall detour + smooth tangential slide around palisades, cliffs & lava!
         let steerAng = Math.atan2(uy, ux);
         if (wallAhead) {
           const gate = findNearestGateToPath(ecs, cx, cy, tx, ty);
@@ -1370,7 +1631,6 @@ export function stepCitizensSimulation(
           }
         }
         if (!slid) {
-          // Target is across an unbridged river or completely sealed off: return toward reachable hub & pick a new errand!
           const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
           ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 3.8;
           ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 3.8;

@@ -91,7 +91,7 @@ export class GrassField3D {
 
   constructor(isMobile: boolean) {
     this.maxTufts = isMobile ? 680 : 1050;
-    this.span = isMobile ? 15 : 18;
+    this.span = isMobile ? 17 : 22;
     this.tuftsPerTile = 1;
 
     const geo = buildGrassTuftGeometry();

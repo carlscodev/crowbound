@@ -78,6 +78,12 @@ import { stepPetsEcology } from '../ecology/pets.ts';
 import { countActiveRaiders, spawnRaiderParty, stepRaiders } from '../ecology/raiders.ts';
 import { adjustTribeDiplomacy, seedInitialTribes, stepRivalTribes } from '../ecology/tribes.ts';
 import { seedInitialWildlife, stepWildlifeEcology } from '../ecology/wildlife.ts';
+import {
+  clearRiverReclaim,
+  reclaimRiverArea,
+  restoreRiverReclaim,
+  serializeRiverReclaim,
+} from '../world/riverReclaim.ts';
 import { ChunkManager } from '../world/chunkManager.ts';
 import { SpatialGrid } from '../world/spatialGrid.ts';
 import {
@@ -244,8 +250,9 @@ export class SimEngine {
 
     this.worldRng = new SeededRng(this.seed);
     this.ecs.reset();
+    clearRiverReclaim();
     this.chunks = new ChunkManager(this.seed);
-    this.chunks.ensureRegion(0, 0, 3, 0);
+    this.chunks.ensureRegion(0, 0, 2, 0);
 
     if (startMode === 'pioneer') {
       this.bootstrapPioneerExpedition();
@@ -1236,7 +1243,90 @@ export class SimEngine {
   }
 
   sculptTerrain(mode: SculptMode, worldX: number, worldY: number, radius = 3.2): number {
-    return sculptPlayerTerrain(this.ecs, this.seed, mode, worldX, worldY, radius, this.tick, this.pendingAudio);
+    const edited = sculptPlayerTerrain(this.ecs, this.seed, mode, worldX, worldY, radius, this.tick, this.pendingAudio);
+    if (edited > 0 && (mode === 'raise' || mode === 'flatten')) {
+      // Automatically reclaim submerged river tiles when player raises or flattens them into dry land!
+      let reclaimed = 0;
+      const cx = Math.round(worldX);
+      const cy = Math.round(worldY);
+      const rCeil = Math.ceil(Math.max(1.5, Math.min(6.0, radius)));
+      for (let dy = -rCeil; dy <= rCeil; dy++) {
+        for (let dx = -rCeil; dx <= rCeil; dx++) {
+          if (dx * dx + dy * dy > radius * radius) continue;
+          const tx = cx + dx;
+          const ty = cy + dy;
+          if (this.chunks.isWater(tx + 0.5, ty + 0.5, this.tick) && this.ecs.getTerrainEdit(tx, ty) > 0.45) {
+            reclaimed += reclaimRiverArea(tx + 0.5, ty + 0.5, 0.4);
+          }
+        }
+      }
+      if (reclaimed > 0) this.chunks.refreshRiverReclaim();
+    }
+    return edited;
+  }
+
+  /** Fills a circular chunk of the river with dry meadow so the player can build there. */
+  reclaimRiver(worldX: number, worldY: number, radius = 2.6): number {
+    const added = reclaimRiverArea(worldX, worldY, radius);
+    // Also neutralize any sunken carved terrain deltas under the reclaimed patch so ground stays dry & buildable!
+    const cx = Math.floor(worldX);
+    const cy = Math.floor(worldY);
+    const rCeil = Math.ceil(radius);
+    for (let dy = -rCeil; dy <= rCeil; dy++) {
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        if (dx * dx + dy * dy > radius * radius) continue;
+        const tx = cx + dx;
+        const ty = cy + dy;
+        if (this.ecs.getTerrainEdit(tx, ty) < 0) {
+          this.ecs.setTerrainEdit(tx, ty, 0);
+        }
+      }
+    }
+    if (added <= 0) {
+      this.pushFeedback('Ese tramo del río ya está rellenado.', 'warn');
+      return 0;
+    }
+    this.chunks.refreshRiverReclaim();
+    this.pushFeedback(
+      `Tramo de río quitado (${added} celdas). Ya puedes construir sobre él.`,
+      'ok',
+    );
+    this.pendingAudio.push({ kind: 'splash', intensity: 0.8 });
+    this.pendingAudio.push({ kind: 'hammer', intensity: 0.6 });
+    return added;
+  }
+
+  /** QA-only: drops a citizen at an exact spot so swim behaviour can be observed live. */
+  debugTeleportCitizen(citizenId: number, worldX: number, worldY: number): boolean {
+    const max = this.ecs.citizenActive.length;
+    if (!Number.isFinite(citizenId) || citizenId < 0 || citizenId >= max) return false;
+    if ((this.ecs.citizenActive[citizenId] ?? 0) !== 1) return false;
+    this.ecs.citizenX[citizenId] = worldX;
+    this.ecs.citizenY[citizenId] = worldY;
+    this.ecs.citizenVx[citizenId] = 0;
+    this.ecs.citizenVy[citizenId] = 0;
+    this.ecs.citizenIntentUntil[citizenId] = 0;
+    this.ecs.citizenInsideHome[citizenId] = 0;
+    return true;
+  }
+
+  /** QA: commit a citizen to an explicit errand target (used to prove river crossings end-to-end). */
+  debugOrderCitizenTo(citizenId: number, worldX: number, worldY: number): boolean {
+    const max = this.ecs.citizenActive.length;
+    if (!Number.isFinite(citizenId) || citizenId < 0 || citizenId >= max) return false;
+    if (!Number.isFinite(worldX) || !Number.isFinite(worldY)) return false;
+    if ((this.ecs.citizenActive[citizenId] ?? 0) !== 1) return false;
+    this.ecs.citizenInsideHome[citizenId] = 0;
+    this.ecs.citizenTargetX[citizenId] = worldX;
+    this.ecs.citizenTargetY[citizenId] = worldY;
+    this.ecs.citizenIntentUntil[citizenId] = this.tick + 600;
+    // Keep the forced errand alive: no urgent need can hijack the decision step mid-walk.
+    this.ecs.needHunger[citizenId] = 100;
+    this.ecs.needFatigue[citizenId] = 100;
+    this.ecs.needSafety[citizenId] = 100;
+    this.ecs.needSocial[citizenId] = 100;
+    this.ecs.needWarmth[citizenId] = 100;
+    return true;
   }
 
   paintFloor(floorKind: FloorTileKind, worldX: number, worldY: number, radius = 0): number {
@@ -1445,6 +1535,8 @@ export class SimEngine {
         role: (this.ecs.citizenRole[c] ?? 0) as RoleId,
         x: this.ecs.citizenX[c] ?? 0,
         y: this.ecs.citizenY[c] ?? 0,
+        targetX: this.ecs.citizenTargetX[c] ?? 0,
+        targetY: this.ecs.citizenTargetY[c] ?? 0,
         facing: this.ecs.citizenFacing[c] ?? 1,
         animPhase: this.ecs.citizenAnimPhase[c] ?? 0,
         actionSwing: this.ecs.citizenActionSwing[c] ?? 0,
@@ -1481,6 +1573,7 @@ export class SimEngine {
         activity: (this.ecs.citizenActivity[c] ?? CitizenActivity.None) as CitizenActivity,
         activityPhase: this.ecs.citizenActivityTicks[c] ?? 0,
         waterLevel: this.ecs.citizenWaterLevel[c] ?? 0,
+        swimming: (this.ecs.citizenSwimming[c] ?? 0) === 1,
         benchId: this.ecs.citizenBenchId[c] ?? -1,
         recentMemories: this.ecs.memories.getCitizenMemories(c, 5, this.resolveMemoryOtherName),
       });
@@ -1523,20 +1616,25 @@ export class SimEngine {
     for (let r = 0; r < this.ecs.raiderCount; r++) {
       if ((this.ecs.raiderActive[r] ?? 0) === 0) continue;
       if ((this.ecs.raiderState[r] ?? 0) === 4) prisonerCount++;
+      const rx = this.ecs.raiderX[r] ?? 0;
+      const ry = this.ecs.raiderY[r] ?? 0;
+      const rState = this.ecs.raiderState[r] ?? 0;
+      const rSwim = rState !== 4 && this.chunks.isWater(rx, ry, this.tick);
       raiders.push({
         id: r,
         name: this.ecs.raiderNames[r] ?? 'Saqueador',
-        x: this.ecs.raiderX[r] ?? 0,
-        y: this.ecs.raiderY[r] ?? 0,
+        x: rx,
+        y: ry,
         facing: this.ecs.raiderFacing[r] ?? 1,
         animPhase: this.ecs.raiderAnimPhase[r] ?? 0,
         actionSwing: this.ecs.raiderActionSwing[r] ?? 0,
         health: Math.round(this.ecs.raiderHealth[r] ?? 80),
         weapon: (this.ecs.raiderWeapon[r] ?? 1) as RaiderSnapshot['weapon'],
-        hasTorch: (this.ecs.raiderHasTorch[r] ?? 0) === 1,
+        hasTorch: !rSwim && (this.ecs.raiderHasTorch[r] ?? 0) === 1,
         lootType: this.ecs.raiderLootType[r] ?? 0,
         lootQty: this.ecs.raiderLootQty[r] ?? 0,
-        state: this.ecs.raiderState[r] ?? 0,
+        state: rState,
+        swimming: rSwim,
       });
     }
 
@@ -1682,6 +1780,7 @@ export class SimEngine {
       terrainEdits.push({ tx: Number(parts[0] ?? 0), ty: Number(parts[1] ?? 0), delta });
     }
     const audioEvents = this.pendingAudio.splice(0, this.pendingAudio.length);
+    const riverReclaim = serializeRiverReclaim();
 
     const windSpeed =
       this.weather === WeatherKind.Storm
@@ -1827,6 +1926,7 @@ export class SimEngine {
       theaters,
       footpaths,
       terrainEdits,
+      riverReclaim,
       floorEdits,
       prisonerCount,
       sickCount,
@@ -1863,6 +1963,7 @@ export class SimEngine {
       weatherIntensity: this.weatherIntensity,
       windAngle: this.windAngle,
       terrainEditsJson: JSON.stringify(Array.from(this.ecs.terrainEditMap.entries())),
+      riverReclaimJson: JSON.stringify(serializeRiverReclaim()),
       worldRngState: this.worldRng.getState(),
       ledgerJson: JSON.stringify(this.ledger.serialize()),
       citizensJson: JSON.stringify(this.ecs.serializeCitizens()),
@@ -1949,6 +2050,13 @@ export class SimEngine {
         this.ecs.terrainEditMap.set(k, v);
       }
     }
+
+    restoreRiverReclaim(
+      state.riverReclaimJson
+        ? (JSON.parse(state.riverReclaimJson) as Array<{ x: number; y: number }>)
+        : [],
+    );
+    this.chunks.refreshRiverReclaim();
 
     if (state.livestockJson) {
       this.ecs.deserializeLivestock(JSON.parse(state.livestockJson) as SerializedLivestock);

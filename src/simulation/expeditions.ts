@@ -13,6 +13,7 @@ import type { AudioCue } from '../core/types.ts';
 import type { ResourceLedger } from '../economy/ledger.ts';
 import type { ChunkManager } from '../world/chunkManager.ts';
 import type { EcsWorld } from './ecs.ts';
+import { computeWallAwareWaypoint } from './navigation.ts';
 
 export function seedMinesAndCarriages(ecs: EcsWorld, chunks: ChunkManager): void {
   // Spawn 2 frontier rocky mines (1 west-southwest rocky ridge, 1 east-southeast beyond the river ford!)
@@ -148,48 +149,15 @@ export function stepExpeditionsAndCarriages(
     let navX = tx;
     let navY = ty;
 
-    // Universal Gate-aware steering: works with ANY custom square/circle/octagon/freehand wall perimeter!
+    // Universal Gate-aware steering: routes cleanly through fortified gates or around wall ends, never clipping palisades!
     if (state === 1 || state === 3) {
-      const toTargetDist = Math.hypot(tx - cx, ty - cy);
-      if (toTargetDist > 1.2) {
-        const probeX = cx + ((tx - cx) / toTargetDist) * 1.15;
-        const probeY = cy + ((ty - cy) / toTargetDist) * 1.15;
-        let hitWall = false;
-        for (let b = 0; b < ecs.buildingCount; b++) {
-          if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Palisade) {
-            if (Math.hypot((ecs.bldX[b] ?? 0) - probeX, (ecs.bldY[b] ?? 0) - probeY) < 0.92) {
-              hitWall = true;
-              break;
-            }
-          }
-        }
-        if (hitWall) {
-          let bestGateX = tx;
-          let bestGateY = ty;
-          let bestScore = Number.POSITIVE_INFINITY;
-          for (let b = 0; b < ecs.buildingCount; b++) {
-            if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Gate) {
-              const gx = ecs.bldX[b] ?? 0;
-              const gy = ecs.bldY[b] ?? 0;
-              const score = Math.hypot(gx - cx, gy - cy) + Math.hypot(gx - tx, gy - ty) * 0.65;
-              if (score < bestScore) {
-                bestScore = score;
-                bestGateX = gx;
-                bestGateY = gy;
-              }
-            }
-          }
-          if (bestScore < Number.POSITIVE_INFINITY) {
-            navX = bestGateX;
-            navY = bestGateY;
-          } else {
-            // No gate in wall yet: steer smoothly tangentially around the wall end!
-            const wallAng = Math.atan2(ty - cy, tx - cx) + Math.PI * 0.52;
-            navX = cx + Math.cos(wallAng) * 4.5;
-            navY = cy + Math.sin(wallAng) * 4.5;
-          }
-        }
-      }
+      const routed = computeWallAwareWaypoint(ecs, cx, cy, tx, ty, {
+        allowGates: true,
+        allowMiniGates: false,
+        blockedByMiniFence: false,
+      });
+      navX = routed.wx;
+      navY = routed.wy;
     }
 
     const dx = navX - cx;
@@ -203,8 +171,21 @@ export function stepExpeditionsAndCarriages(
         const inWater = tile.tile === TileKind.ShallowWater || tile.tile === TileKind.DeepWater;
         const speed = inWater ? 1.25 : 1.9;
         const step = Math.min(distToNav, speed * SIM_DT);
-        const nx = cx + (dx / distToNav) * step;
-        const ny = cy + (dy / distToNav) * step;
+        let nx = cx + (dx / distToNav) * step;
+        let ny = cy + (dy / distToNav) * step;
+
+        // Hard palisade collision guard so horse & wagon never straddle a wall!
+        for (let b = 0; b < ecs.buildingCount; b++) {
+          if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.Palisade) {
+            const wx = ecs.bldX[b] ?? 0;
+            const wy = ecs.bldY[b] ?? 0;
+            const pd = Math.hypot(nx - wx, ny - wy);
+            if (pd < 0.96 && pd > 0.001) {
+              nx = wx + ((nx - wx) / pd) * 0.96;
+              ny = wy + ((ny - wy) / pd) * 0.96;
+            }
+          }
+        }
         ecs.cartX[i] = nx;
         ecs.cartY[i] = ny;
         ecs.cartFacing[i] = dx >= 0 ? 1 : -1;

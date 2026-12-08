@@ -858,6 +858,7 @@ export class LivingEntities3D {
       activity?: CitizenActivity;
       activityPhase?: number;
       waterLevel?: number;
+      swimming?: boolean;
     }): void => {
       if (humanCount >= 96 || upperLimbCount + 4 > 384 || lowerLimbCount + 4 > 384) return;
       const pose = this.resolvePose(opts.key, opts.x, opts.z, opts.facing, dtSec);
@@ -868,6 +869,7 @@ export class LivingEntities3D {
       const gy = walkHeightSampler(px, pz);
       const act = opts.activity ?? CitizenActivity.None;
       const waterLvl = opts.waterLevel ?? 0;
+      const isSwimming = opts.swimming === true;
 
       const isSeated = act === CitizenActivity.SitBench || act === CitizenActivity.DrinkWine;
       const isEatFast = act === CitizenActivity.EatFast;
@@ -884,7 +886,7 @@ export class LivingEntities3D {
       const rightZ = -sinY;
 
       // Hybrid movement blend (0 = idle/seated, 1 = brisk stride)
-      const moveWeight = isSeated ? 0 : Math.min(1, pose.speed * 0.55 + (opts.swing > 0.05 ? 0.2 : 0));
+      const moveWeight = isSwimming ? 0 : isSeated ? 0 : Math.min(1, pose.speed * 0.55 + (opts.swing > 0.05 ? 0.2 : 0));
       const hipHeight = 0.36 * s;
       const thighLen = 0.19 * s;
       const shinLen = 0.19 * s;
@@ -906,14 +908,22 @@ export class LivingEntities3D {
       const breath = Math.sin(elapsedSec * 2.8 + opts.x) * 0.012 * s;
       const strideBob = Math.abs(Math.sin(opts.animPhase)) * 0.032 * s * moveWeight;
       const fishTug = isFishHard ? Math.sin(elapsedSec * 16 + opts.x * 3) : 0;
-      const pelvisY = isSeated
-        ? gy + 0.25 * s + breath * 0.5
-        : gy + hipHeight + Math.min(0, lowestFootDelta * 0.65) + strideBob + breath - (isFishHard ? 0.05 * s : 0);
+      const swimBob = Math.sin(elapsedSec * 4.2 + opts.x * 1.7) * 0.028 * s;
+      // Swimmers float authentically chest-deep right in the river waterline (-0.05)!
+      const pelvisY = isSwimming
+        ? -0.14 * s + swimBob
+        : isSeated
+          ? gy + 0.25 * s + breath * 0.5
+          : gy + hipHeight + Math.min(0, lowestFootDelta * 0.65) + strideBob + breath - (isFishHard ? 0.05 * s : 0);
 
       // Expressive torso pitch/roll per live activity!
       let torsoPitch = moveWeight * 0.11 + (opts.swing > 0.05 ? Math.sin(opts.swing * Math.PI) * 0.24 : 0);
       let torsoRoll = Math.sin(opts.animPhase) * 0.045 * moveWeight;
-      if (isFishHard) {
+      if (isSwimming) {
+        // Horizontal freestyle crawl: body prone in water, shoulders rolling rhythmically with each stroke!
+        torsoPitch = 1.18 + Math.sin(opts.animPhase * 2) * 0.06;
+        torsoRoll = Math.sin(opts.animPhase) * 0.28;
+      } else if (isFishHard) {
         torsoPitch = -0.26 + fishTug * 0.12;
         torsoRoll = fishTug * 0.10;
       } else if (isWatering || isRefuel) {
@@ -951,14 +961,17 @@ export class LivingEntities3D {
           ? Math.sin(elapsedSec * 4.2 + idx) * 0.14
           : Math.sin(elapsedSec * 1.1 + idx * 1.7) * 0.18 * (1 - moveWeight * 0.6));
       let headLookPitch = opts.swing > 0.05 ? 0.16 : Math.sin(elapsedSec * 1.6 + idx) * 0.05;
-      if (isEatFast) headLookPitch = 0.14 + Math.sin(elapsedSec * 18 + idx) * 0.16;
+      if (isSwimming) headLookPitch = -0.26 + Math.sin(opts.animPhase) * 0.07;
+      else if (isEatFast) headLookPitch = 0.14 + Math.sin(elapsedSec * 18 + idx) * 0.16;
       else if (isEatSlow) headLookPitch = 0.08 + Math.sin(elapsedSec * 5.2 + idx) * 0.08;
       else if (isWatering) headLookPitch = 0.30;
       else if (isFishHard) headLookPitch = -0.14 + fishTug * 0.10;
       else if (act === CitizenActivity.DrinkWine) headLookPitch = -0.18 + Math.sin(elapsedSec * 3.6 + idx) * 0.14;
       else if (isConverse) headLookPitch = Math.sin(elapsedSec * 5.8 + idx) * 0.09;
 
-      DUMMY.position.set(px + sinY * torsoPitch * 0.22 * s, pelvisY + 0.50 * s, pz + cosY * torsoPitch * 0.22 * s);
+      const headFwd = isSwimming ? 0.36 * s : torsoPitch * 0.22 * s;
+      const headY = isSwimming ? pelvisY + 0.30 * s : pelvisY + 0.50 * s;
+      DUMMY.position.set(px + sinY * headFwd, headY, pz + cosY * headFwd);
       DUMMY.rotation.set(headLookPitch, headLookYaw, 0, 'YXZ');
       DUMMY.scale.setScalar(s);
       DUMMY.updateMatrix();
@@ -966,7 +979,7 @@ export class LivingEntities3D {
       this.headMesh.setColorAt(idx, COL.setHex(opts.skinColor));
 
       // Distinct Female Long Hair/Bun vs Male Hair/Helmet/Golden Crown locked to Head Look-At transform
-      DUMMY.position.set(px + sinY * torsoPitch * 0.22 * s, pelvisY + 0.62 * s, pz + cosY * torsoPitch * 0.22 * s);
+      DUMMY.position.set(px + sinY * headFwd, headY + 0.12 * s, pz + cosY * headFwd);
       DUMMY.rotation.set(headLookPitch, headLookYaw, 0, 'YXZ');
       DUMMY.scale.set(s * (opts.isChosen ? 1.12 : 1.0), s * (opts.isChosen ? 0.85 : 1.0), s * (opts.isChosen ? 1.12 : 1.0));
       DUMMY.updateMatrix();
@@ -980,17 +993,22 @@ export class LivingEntities3D {
         this.hatMesh.setColorAt(hi, COL.setHex(opts.isChosen ? 0xf7cf4c : opts.hatColor));
       }
 
-      // 2. ANALYTIC 2-BONE LEG IK (True 90-degree Seated Bench IK or Ground-Slope Planting!)
+      // 2. ANALYTIC 2-BONE LEG IK (True 90-degree Seated Bench IK, Swimming Flutter Kicks or Ground-Slope Planting!)
       const bootColor = 0x2a211b;
-      const legSpecs: readonly [number, number, number][] = isSeated
+      const legSpecs: readonly [number, number, number][] = isSwimming
         ? [
-            [-0.095 * s, 0.24 * s, -0.20 * s],
-            [0.095 * s, 0.24 * s, -0.20 * s],
+            [-0.095 * s, -0.34 * s, 0.04 * s + Math.sin(opts.animPhase * 2.0) * 0.11 * s],
+            [0.095 * s, -0.34 * s, 0.04 * s + Math.sin(opts.animPhase * 2.0 + Math.PI) * 0.11 * s],
           ]
-        : [
-            [-0.095 * s, leftStep.tz, leftStep.ty + lGroundDelta - (pelvisY - (gy + hipHeight))],
-            [0.095 * s, rightStep.tz, rightStep.ty + rGroundDelta - (pelvisY - (gy + hipHeight))],
-          ];
+        : isSeated
+          ? [
+              [-0.095 * s, 0.24 * s, -0.20 * s],
+              [0.095 * s, 0.24 * s, -0.20 * s],
+            ]
+          : [
+              [-0.095 * s, leftStep.tz, leftStep.ty + lGroundDelta - (pelvisY - (gy + hipHeight))],
+              [0.095 * s, rightStep.tz, rightStep.ty + rGroundDelta - (pelvisY - (gy + hipHeight))],
+            ];
       for (const [sideX, targetZ, targetY] of legSpecs) {
         solveTwoBoneIkSagittal(targetZ, targetY, thighLen, shinLen, 1, IK_TMP);
         const hx = px + rightX * sideX;
@@ -1014,7 +1032,8 @@ export class LivingEntities3D {
       }
 
       // 3. ANALYTIC 2-BONE ARM IK (Upper Arm + Bent Elbow + Forearm/Hand!)
-      const shoulderY = pelvisY + 0.31 * s;
+      const shoulderY = isSwimming ? pelvisY + 0.14 * s : pelvisY + 0.31 * s;
+      const shoulderFwd = isSwimming ? 0.22 * s : 0;
       const upperArmLen = 0.165 * s;
       const foreArmLen = 0.165 * s;
 
@@ -1036,7 +1055,10 @@ export class LivingEntities3D {
       // Left hand target
       let leftHandZ = -Math.sin(opts.animPhase) * 0.18 * s * moveWeight;
       let leftHandY = -0.28 * s + Math.abs(Math.sin(opts.animPhase)) * 0.04 * s * moveWeight;
-      if (opts.hasTorch || opts.heldItem === HeldItemKind.Torch) {
+      if (isSwimming) {
+        leftHandZ = (0.08 + Math.sin(opts.animPhase) * 0.26) * s;
+        leftHandY = (-0.04 + Math.cos(opts.animPhase) * 0.12) * s;
+      } else if (opts.hasTorch || opts.heldItem === HeldItemKind.Torch) {
         leftHandZ = 0.25 * s;
         leftHandY = 0.04 * s + Math.sin(elapsedSec * 4.5 + idx) * 0.02 * s;
       } else if (isWatering) {
@@ -1062,7 +1084,10 @@ export class LivingEntities3D {
       // Right hand target (Expressive Eating Fast/Slow, Easy/Hard Fishing, Pouring Water Bucket, Wine Toast!)
       let rightHandZ = Math.sin(opts.animPhase) * 0.18 * s * moveWeight;
       let rightHandY = -0.28 * s + Math.abs(Math.sin(opts.animPhase)) * 0.04 * s * moveWeight;
-      if (isEatFast) {
+      if (isSwimming) {
+        rightHandZ = (0.08 - Math.sin(opts.animPhase) * 0.26) * s;
+        rightHandY = (-0.04 - Math.cos(opts.animPhase) * 0.12) * s;
+      } else if (isEatFast) {
         const chew = 0.5 + 0.5 * Math.sin(elapsedSec * 16 + idx);
         rightHandZ = (0.15 + chew * 0.08) * s;
         rightHandY = (-0.06 + chew * 0.22) * s;
@@ -1121,8 +1146,8 @@ export class LivingEntities3D {
       ];
       for (const [sideX, targetZ, targetY, isRight] of armTargets) {
         solveTwoBoneIkSagittal(targetZ, targetY, upperArmLen, foreArmLen, -1, IK_TMP);
-        const sx = px + rightX * sideX;
-        const sz = pz + rightZ * sideX;
+        const sx = px + rightX * sideX + sinY * shoulderFwd;
+        const sz = pz + rightZ * sideX + cosY * shoulderFwd;
 
         const uIdx = upperLimbCount++;
         DUMMY.position.set(sx + sinY * IK_TMP.upperMidZ, shoulderY + IK_TMP.upperMidY, sz + cosY * IK_TMP.upperMidZ);
@@ -1152,8 +1177,10 @@ export class LivingEntities3D {
         }
       }
 
-      // 4. Attach Visible 3D Voxel Items directly onto the IK-Solved Hands!
-      if (isWaterBucket && bucketCount < 32) {
+      // 4. Attach Visible 3D Voxel Items directly onto the IK-Solved Hands (stowed cleanly while swimming!)
+      if (isSwimming) {
+        // Both arms free for freestyle crawl strokes
+      } else if (isWaterBucket && bucketCount < 32) {
         const bx = (resolvedLeftHandX + resolvedRightHandX) * 0.5;
         const by = (resolvedLeftHandY + resolvedRightHandY) * 0.5 + 0.02 * s;
         const bz = (resolvedLeftHandZ + resolvedRightHandZ) * 0.5;
@@ -1277,8 +1304,8 @@ export class LivingEntities3D {
         }
       }
 
-      // Lit Voxel Torch locked cleanly onto the IK-solved Left Hand!
-      if ((opts.hasTorch || opts.heldItem === HeldItemKind.Torch) && torchCount < 48) {
+      // Lit Voxel Torch locked cleanly onto the IK-solved Left Hand (extinguished while swimming!)
+      if (!isSwimming && (opts.hasTorch || opts.heldItem === HeldItemKind.Torch) && torchCount < 48) {
         DUMMY.position.set(resolvedLeftHandX, resolvedLeftHandY + 0.04 * s, resolvedLeftHandZ);
         DUMMY.rotation.set(0.18, yaw, 0, 'YXZ');
         DUMMY.scale.setScalar(s);
@@ -1356,10 +1383,11 @@ export class LivingEntities3D {
         activity: c.activity,
         activityPhase: c.activityPhase,
         waterLevel: c.waterLevel,
+        swimming: c.swimming,
       });
     }
 
-    // 2. Hostile Raiders
+    // 2. Hostile Raiders (now swim horizontally through rivers too!)
     for (const r of snapshot.raiders) {
       pushVoxelHumanoidIK({
         key: `r:${r.id}`,
@@ -1373,9 +1401,10 @@ export class LivingEntities3D {
         skinColor: 0xc99c7a,
         hatColor: 0x6e1f22,
         legColor: 0x1b181a,
-        heldItem: r.weapon === 4 ? HeldItemKind.Bow : r.weapon === 2 ? HeldItemKind.Spear : HeldItemKind.Sword,
-        hasTorch: r.hasTorch,
+        heldItem: r.swimming ? HeldItemKind.None : r.weapon === 4 ? HeldItemKind.Bow : r.weapon === 2 ? HeldItemKind.Spear : HeldItemKind.Sword,
+        hasTorch: r.hasTorch && !r.swimming,
         isChosen: false,
+        swimming: r.swimming,
       });
     }
 

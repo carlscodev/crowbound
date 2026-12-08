@@ -16,6 +16,7 @@ import { PlanetGlobe3D } from './planetGlobe3d.ts';
 import { TerrainSystem3D } from './terrain3d.ts';
 import { type WaterShader3DHandle, createWaterShader3D } from './waterShader.ts';
 import { WeatherAndPreview3D, type WallPreviewCell } from './weather3d.ts';
+import { syncRiverReclaim } from '../world/riverReclaim.ts';
 
 const DYNAMIC_LIGHT_POOL_DESKTOP = 4;
 const DYNAMIC_LIGHT_POOL_MOBILE = 3;
@@ -33,6 +34,49 @@ const C_WHITE = new THREE.Color(0xffffff);
 const C_SUN_ORB_GOLD = new THREE.Color(0xffe9a0);
 const C_SUN_ORB_CORAL = new THREE.Color(0xff7d42);
 const C_DEEP_SPACE = new THREE.Color(0x030712);
+
+/**
+ * Distant mountain curtain: a cheap jagged ridge ring far beyond the playable grid.
+ * Sits in the fog so the horizon reads as a living valley instead of a hard mesh edge.
+ */
+function createDistantRidge(radius: number, peakBase: number, peakVar: number, tint: THREE.Color): THREE.Mesh {
+  const segments = 168;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const c = new THREE.Color();
+  for (let i = 0; i <= segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const ridge =
+      Math.sin(a * 3.0 + 0.7) * 0.5 + Math.sin(a * 5.0 + 2.1) * 0.3 + Math.sin(a * 11.0 + 4.4) * 0.2;
+    const peak = peakBase + ridge * peakVar;
+    const x = Math.cos(a) * radius;
+    const z = Math.sin(a) * radius;
+    positions.push(x, -6, z);
+    positions.push(x, peak, z);
+    c.copy(tint).multiplyScalar(0.86 + ridge * 0.12);
+    colors.push(c.r, c.g, c.b);
+    c.copy(tint).multiplyScalar(1.02 + ridge * 0.1);
+    colors.push(c.r, c.g, c.b);
+    if (i < segments) {
+      const b = i * 2;
+      indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    fog: true,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  return mesh;
+}
 
 /**
  * High-Performance 60 FPS 3D WebGL2 Diorama Renderer:
@@ -61,6 +105,7 @@ export class WorldRenderer {
   private entities!: LivingEntities3D;
   private weatherFx!: WeatherAndPreview3D;
   private planetGlobe!: PlanetGlobe3D;
+  private readonly distantRidges: THREE.Mesh[] = [];
 
   private balloonEl!: HTMLDivElement;
   private lastBalloonText = '';
@@ -126,6 +171,14 @@ export class WorldRenderer {
     this.fog = new THREE.FogExp2(0x88b4d8, 0.0105);
     this.scene.fog = this.fog;
 
+    // Layered distant ridges: the valley keeps going past the playable terrain.
+    this.distantRidges.push(
+      createDistantRidge(138, 17, 12, new THREE.Color(0x6d7f74)),
+      createDistantRidge(196, 26, 17, new THREE.Color(0x71879b)),
+      createDistantRidge(268, 38, 22, new THREE.Color(0x8098ad)),
+    );
+    for (const ridge of this.distantRidges) this.scene.add(ridge);
+
     this.hemiLight = new THREE.HemisphereLight(0xd9ecff, 0x4b5c3e, 0.96);
     this.scene.add(this.hemiLight);
 
@@ -134,8 +187,8 @@ export class WorldRenderer {
     const shadowRes = this.isMobile ? 512 : 1024;
     this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 74;
-    const d = this.isMobile ? 19 : 22;
+    this.sunLight.shadow.camera.far = 96;
+    const d = this.isMobile ? 22 : 26;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -231,6 +284,7 @@ export class WorldRenderer {
     }
 
     syncTerrainEdits(snapshot.terrainEdits);
+    syncRiverReclaim(snapshot.riverReclaim);
     syncFloorEdits(snapshot.floorEdits);
 
     const spaceBlend = camera.getSpaceBlend();
@@ -282,7 +336,15 @@ export class WorldRenderer {
 
     this.scene.background = this.skyColorObj;
     this.fog.color.copy(this.skyColorObj);
-    this.fog.density = (0.0085 + nf * 0.0038 + wInt * 0.0082) * Math.max(0, 1 - spaceBlend * 1.25);
+    this.fog.density = (0.0056 + nf * 0.0028 + wInt * 0.0068) * Math.max(0, 1 - spaceBlend * 1.25);
+
+    // Distant ridges ride the same sky tint, so dawn, dusk and night all read as one valley.
+    for (let i = 0; i < this.distantRidges.length; i++) {
+      const ridge = this.distantRidges[i];
+      if (!ridge) continue;
+      const mat = ridge.material as THREE.MeshBasicMaterial;
+      mat.color.copy(this.skyColorObj).lerp(C_WHITE, 0.55 - i * 0.05);
+    }
 
     this.sunDirVec.set(lighting.sunDir[0], Math.max(0.22, lighting.sunDir[2]), -lighting.sunDir[1]).normalize();
     this.sunColorObj.setRGB(lighting.sunColor[0], lighting.sunColor[1], lighting.sunColor[2]);
@@ -331,14 +393,26 @@ export class WorldRenderer {
     this.hemiLight.intensity = Math.max(0.76, (1.06 - nf * 0.24) * (1 - wInt * 0.18)) + flash * 0.7;
 
     // Update JordGlob 3D Earth-like Planet Sphere + Cloud Layer + Atmosphere + Deep-Space Starfield!
-    this.planetGlobe.update(snapshot.seed, camera.targetX, camera.targetZ, spaceBlend, elapsedSec, nf);
+    this.planetGlobe.update(
+      snapshot.seed,
+      camera.targetX,
+      camera.targetZ,
+      spaceBlend,
+      elapsedSec,
+      nf,
+      this.sunDirVec,
+    );
 
-    // Progressive Layered LOD: outer space disables ALL flat local terrain/entities/shadows (~5 draw calls = 60 FPS!)
+    // Progressive Layered LOD: outer space disables ALL flat local terrain/entities/ridges/shadows (~6 draw calls = 60 FPS!)
     this.terrain.terrainMesh.visible = showLocalWorld;
     this.grass.mesh.visible = showLocalWorld && showGrass;
     this.architecture.group.visible = showLocalWorld;
     this.entities.group.visible = showLocalWorld && showEntities;
     this.weatherFx.group.visible = showLocalWorld;
+    for (let i = 0; i < this.distantRidges.length; i++) {
+      const ridge = this.distantRidges[i];
+      if (ridge) ridge.visible = showLocalWorld && spaceBlend < 0.45;
+    }
 
     let terrainChanged = false;
     let bldChanged = false;

@@ -123,6 +123,11 @@ export function isNaturalLava(seed: number, wx: number, wy: number): boolean {
  * - Keeps one scenic winding river valley curving near the starting meadow (x ~= 12) that fades out in deserts/volcanoes
  * - Adds organic scattered lakes, highland pools & desert oases instead of infinite parallel channels
  */
+export function riverCenterlineX(seed: number, wy: number): number {
+  const warpY = fbm2D(seed ^ 0x41c64e6d, wy * 0.032, 0.18, 3) * 14.5;
+  return 12.2 + Math.sin(wy * 0.055) * 4.5 + warpY;
+}
+
 export function riverSignedDistance(seed: number, wx: number, wy: number): number {
   const distOrigin = Math.hypot(wx, wy);
   const biome = sampleRegionBiome(seed, wx, wy);
@@ -173,7 +178,7 @@ export function sampleMacroPlanetSurface(
   nx: number,
   ny: number,
   nz: number,
-): { isOcean: boolean; elev: number; r: number; g: number; b: number; isLava: boolean } {
+): { isOcean: boolean; elev: number; depth: number; r: number; g: number; b: number; isLava: boolean } {
   const lat = Math.abs(ny); // 0 = equator, 1 = polar ice cap
   const lon = Math.atan2(nz, nx);
   const sx = Math.cos(lon) * (1 - lat * 0.35) * 1.35 + nx * 0.85;
@@ -186,7 +191,7 @@ export function sampleMacroPlanetSurface(
 
   // Polar ice caps
   if (lat > 0.80 && continent > -0.26) {
-    return { isOcean: false, elev: 0.05, r: 0.90, g: 0.94, b: 0.98, isLava: false };
+    return { isOcean: false, elev: 0.05, depth: 0, r: 0.90, g: 0.94, b: 0.98, isLava: false };
   }
 
   if (continent < 0.01) {
@@ -195,6 +200,7 @@ export function sampleMacroPlanetSurface(
     return {
       isOcean: true,
       elev: 0,
+      depth,
       r: 0.14 * (1 - depth) + 0.04 * depth,
       g: 0.56 * (1 - depth) + 0.16 * depth,
       b: 0.74 * (1 - depth) + 0.44 * depth,
@@ -204,24 +210,24 @@ export function sampleMacroPlanetSurface(
 
   const elev = Math.min(1, (continent - 0.01) * 2.4);
   if (volc > 0.46 && elev > 0.35) {
-    return { isOcean: false, elev: elev * 0.14, r: 0.96, g: 0.34, b: 0.08, isLava: true };
+    return { isOcean: false, elev: elev * 0.14, depth: 0, r: 0.96, g: 0.34, b: 0.08, isLava: true };
   }
   if (elev > 0.68) {
     // Snow-capped mountain spine
-    return { isOcean: false, elev: elev * 0.18, r: 0.85, g: 0.88, b: 0.92, isLava: false };
+    return { isOcean: false, elev: elev * 0.18, depth: 0, r: 0.85, g: 0.88, b: 0.92, isLava: false };
   }
   if (elev > 0.46) {
     // Stone mountain highlands
-    return { isOcean: false, elev: elev * 0.14, r: 0.46, g: 0.45, b: 0.42, isLava: false };
+    return { isOcean: false, elev: elev * 0.14, depth: 0, r: 0.46, g: 0.45, b: 0.42, isLava: false };
   }
   if (moisture < -0.06 && lat < 0.58) {
     // Golden desert continent
-    return { isOcean: false, elev: elev * 0.06, r: 0.84, g: 0.72, b: 0.44, isLava: false };
+    return { isOcean: false, elev: elev * 0.06, depth: 0, r: 0.84, g: 0.72, b: 0.44, isLava: false };
   }
   if (moisture > 0.20) {
     // Deep emerald ancient forest
-    return { isOcean: false, elev: elev * 0.07, r: 0.18, g: 0.44, b: 0.22, isLava: false };
+    return { isOcean: false, elev: elev * 0.07, depth: 0, r: 0.18, g: 0.44, b: 0.22, isLava: false };
   }
   // Lush green meadow land
-  return { isOcean: false, elev: elev * 0.06, r: 0.32, g: 0.62, b: 0.26, isLava: false };
+  return { isOcean: false, elev: elev * 0.06, depth: 0, r: 0.32, g: 0.62, b: 0.26, isLava: false };
 }

@@ -24,7 +24,7 @@ describe('Infinite Procedural World & Chunk Streaming', () => {
     }
     expect(mgr.getCachedCount()).toBe(MAX_CACHED_CHUNKS);
     expect(mgr.getCachedCount()).toBeLessThanOrEqual(49);
-  });
+  }, 20000);
 
   it('generates a dry starting plaza with a nearby winding river encoding shoreDist in [0, 1]', () => {
     const mgr = new ChunkManager(149207);

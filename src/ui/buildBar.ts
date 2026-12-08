@@ -75,6 +75,7 @@ const TOOL_BUTTONS: readonly { id: ArchitectTool; label: string; cat: BuildCateg
   { id: 'sculpt_flatten', label: 'Aplanar', cat: 'terreno', hint: 'Toca el suelo para aplanar una meseta uniforme lista para edificar.' },
   { id: 'sculpt_raise', label: 'Montaña', cat: 'terreno', hint: 'Toca repetidamente para elevar colinas voxel y picos nevados.' },
   { id: 'sculpt_lower', label: 'Cavar', cat: 'terreno', hint: 'Toca para cavar valles o fosos hasta el nivel del agua.' },
+  { id: 'reclaim_river', label: 'Quitar Río', cat: 'terreno', hint: 'Toca o arrastra sobre cualquier tramo del río para quitarlo y convertirlo en tierra firme edificable.' },
   { id: 'chop_tree', label: 'Talar Árbol', cat: 'terreno', hint: 'Toca o arrastra sobre árboles, rocas o arbustos para demolerlos y ganar +2 Madera.' },
   // Gestión
   { id: 'explore', label: 'Explorar', cat: 'gestion', hint: 'Toca aldeanos, edificios o el río.' },

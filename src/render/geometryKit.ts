@@ -3,6 +3,7 @@ import { FloorTileKind } from '../core/constants.ts';
 import { hashCoords } from '../core/rng.ts';
 import type { FloorEditCell, TerrainEditCell } from '../core/types.ts';
 import { fbm2D, riverSignedDistance } from '../world/noise.ts';
+import { isRiverReclaimed } from '../world/riverReclaim.ts';
 
 export const WATER_LEVEL = -0.05;
 
@@ -181,6 +182,15 @@ export function mergeColoredGeometries(parts: readonly ColoredPart[]): THREE.Buf
   return merged;
 }
 
+export function isRiverReclaimedCorner(wx: number, wz: number): boolean {
+  return (
+    isRiverReclaimed(wx, wz) ||
+    isRiverReclaimed(wx - 0.01, wz) ||
+    isRiverReclaimed(wx, wz - 0.01) ||
+    isRiverReclaimed(wx - 0.01, wz - 0.01)
+  );
+}
+
 /**
  * Deterministic continuous 3D ground height combining base biomes, river SDF,
  * organic rolling hills, AND player-sculpted mountains / flattened plateaus!
@@ -188,7 +198,8 @@ export function mergeColoredGeometries(parts: readonly ColoredPart[]): THREE.Buf
 export function sampleTerrainHeight(seed: number, wx: number, wz: number): number {
   const distOrigin = Math.hypot(wx, wz);
   const rDist = riverSignedDistance(seed, wx, wz);
-  const effectiveRiver = distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
+  const reclaimed = isRiverReclaimedCorner(wx, wz);
+  const effectiveRiver = reclaimed ? Math.max(rDist, 1.45) : distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
 
   let baseH: number;
   if (effectiveRiver < 0) {
@@ -212,7 +223,7 @@ export function sampleTerrainHeight(seed: number, wx: number, wz: number): numbe
     baseH = -0.06 + (landY + 0.06) * (0.25 + 0.75 * bankBlend);
   }
 
-  const h = baseH + sampleTerrainEditDelta(wx, wz);
+  const h = baseH + (reclaimed ? 0.06 : 0) + sampleTerrainEditDelta(wx, wz);
   const floorOv = sampleFloorEdit(wx, wz);
   if (floorOv !== FloorTileKind.None && floorOv !== FloorTileKind.LavaChannel && h < WATER_LEVEL + 0.10) {
     // Sandbox floor built over water creates a clean raised dry deck/pier!
@@ -238,7 +249,9 @@ export function createProceduralGrainTexture(): THREE.CanvasTexture {
       for (let x = 0; x < size; x++) {
         const h1 = (hashCoords(9011, x, y, 1) & 0xff) / 255;
         const h2 = (hashCoords(4327, x >> 1, y >> 1, 2) & 0xff) / 255;
-        const v = Math.round((0.55 + (h1 * 0.45 + h2 * 0.55 - 0.5) * 0.36) * 255);
+        const h3 = (hashCoords(7717, x >> 2, y >> 2, 3) & 0xff) / 255;
+        // High-key painterly micro-grain (0.86..1.0) so vertex-colored terrain & voxels stay vibrant with crisp surface texture!
+        const v = Math.round((0.93 + (h1 * 0.25 + h2 * 0.45 + h3 * 0.30 - 0.5) * 0.14) * 255);
         const i = (y * size + x) * 4;
         data[i] = v;
         data[i + 1] = v;

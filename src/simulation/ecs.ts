@@ -277,6 +277,8 @@ export class EcsWorld {
   readonly citizenActivity = new Uint8Array(MAX_CITIZENS);
   readonly citizenActivityTicks = new Uint16Array(MAX_CITIZENS);
   readonly citizenWaterLevel = new Float32Array(MAX_CITIZENS);
+  /** 1 while the citizen is actively swimming to the nearest bank. */
+  readonly citizenSwimming = new Uint8Array(MAX_CITIZENS);
   readonly citizenBenchId = new Int16Array(MAX_CITIZENS);
   readonly citizenAgeYears = new Float32Array(MAX_CITIZENS);
   readonly citizenIllness = new Uint8Array(MAX_CITIZENS);
@@ -539,6 +541,7 @@ export class EcsWorld {
     this.citizenActivity.fill(CitizenActivity.None);
     this.citizenActivityTicks.fill(0);
     this.citizenWaterLevel.fill(0);
+    this.citizenSwimming.fill(0);
     this.citizenBenchId.fill(-1);
     this.citizenAgeYears.fill(24);
     this.citizenIllness.fill(IllnessId.None);

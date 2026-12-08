@@ -7,12 +7,14 @@ import {
   ResourceId,
   RoleId,
   SIM_DT,
+  TileKind,
   WeaponId,
 } from '../core/constants.ts';
 import { mulberryStep, type SeededRng } from '../core/rng.ts';
 import type { AudioCue } from '../core/types.ts';
 import type { ResourceLedger } from '../economy/ledger.ts';
 import type { EcsWorld } from '../simulation/ecs.ts';
+import { computeWallAwareWaypoint } from '../simulation/navigation.ts';
 import type { ChunkManager } from '../world/chunkManager.ts';
 
 function nextRaiderRand(arr: Uint32Array, idx: number): number {
@@ -335,9 +337,16 @@ export function stepRaiders(
       ecs.raiderState[r] = state;
     }
 
-    // Move raider smoothly (and trigger real water contact ripples when crossing shallow water!)
-    const tx = ecs.raiderTargetX[r] ?? rx;
-    const ty = ecs.raiderTargetY[r] ?? ry;
+    // Move raider smoothly: raiders swim across both shallow and deep rivers with ripples instead of stalling!
+    const rawTx = ecs.raiderTargetX[r] ?? rx;
+    const rawTy = ecs.raiderTargetY[r] ?? ry;
+    const routed = computeWallAwareWaypoint(ecs, rx, ry, rawTx, rawTy, {
+      allowGates: true,
+      allowMiniGates: true,
+      blockedByMiniFence: false,
+    });
+    const tx = routed.wx;
+    const ty = routed.wy;
     const dx = tx - rx;
     const dy = ty - ry;
     const dist = Math.hypot(dx, dy);
@@ -347,16 +356,17 @@ export function stepRaiders(
       const nx = rx + (dx / dist) * step;
       const ny = ry + (dy / dist) * step;
       const tile = chunks.sampleTile(nx, ny, tick);
-      if (tile.tile !== 0 && tile.tile !== 7) {
-        // Raiders can wade shallow water (tile === 1) causing real physical splashes!
-        const wadeFactor = tile.tile === 1 ? 0.62 : 1.0;
-        ecs.raiderX[r] = rx + (dx / dist) * step * wadeFactor;
-        ecs.raiderY[r] = ry + (dy / dist) * step * wadeFactor;
+      if (tile.tile !== TileKind.Cliff && tile.tile !== TileKind.Lava) {
+        const inDeep = tile.tile === TileKind.DeepWater;
+        const inWater = inDeep || tile.tile === TileKind.ShallowWater;
+        const moveFactor = inDeep ? 0.58 : inWater ? 0.68 : 1.0;
+        ecs.raiderX[r] = rx + (dx / dist) * step * moveFactor;
+        ecs.raiderY[r] = ry + (dy / dist) * step * moveFactor;
         ecs.raiderFacing[r] = dx >= 0 ? 1 : -1;
-        ecs.raiderAnimPhase[r] = ((ecs.raiderAnimPhase[r] ?? 0) + step * 4.8) % (Math.PI * 2);
+        ecs.raiderAnimPhase[r] = ((ecs.raiderAnimPhase[r] ?? 0) + step * (inWater ? 4.4 : 4.8)) % (Math.PI * 2);
 
-        if (tile.tile === 1 && (tick + r) % 7 === 0) {
-          ecs.spawnWaterRipple(ecs.raiderX[r] ?? nx, ecs.raiderY[r] ?? ny, tick, 0.95);
+        if (inWater && (tick + r) % 5 === 0) {
+          ecs.spawnWaterRipple(ecs.raiderX[r] ?? nx, ecs.raiderY[r] ?? ny, tick, 0.92);
         }
       } else {
         const ang = nextRaiderRand(ecs.raiderRngState, r) * Math.PI * 2;
