@@ -12,6 +12,7 @@ import {
 } from '../src/core/constants.ts';
 import { createIkScratch, solveTwoBoneIkSagittal } from '../src/render/hybridIk.ts';
 import { SimEngine } from '../src/simulation/simEngine.ts';
+import { generateWallShapeCells } from '../src/world/wallGeometry.ts';
 
 describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen Ones, Buildings & Water Physics', () => {
   it('bootstraps Shrine, Smithy, 2 frontier Mines, and a Horse-Drawn Carriage in established mode', () => {
@@ -359,4 +360,81 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
     const check = sim.ledger.verifyConservationInvariant();
     expect(check.ok, check.mismatches.join('; ')).toBe(true);
   }, 15_000);
+
+  it('generates airtight 4-connected wall geometries (line, rect, circle, octagon, freehand), builds batches and converts walls to Gates conserving the ledger', () => {
+    const assert4Connected = (cells: { x: number; y: number }[]): void => {
+      expect(cells.length).toBeGreaterThan(0);
+      const set = new Set(cells.map((c) => `${c.x},${c.y}`));
+      expect(set.size).toBe(cells.length); // strictly deduplicated
+      const visited = new Set<string>();
+      const queue = [cells[0]!];
+      visited.add(`${cells[0]!.x},${cells[0]!.y}`);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nk = `${cur.x + dx!},${cur.y + dy!}`;
+          if (set.has(nk) && !visited.has(nk)) {
+            visited.add(nk);
+            queue.push({ x: cur.x + dx!, y: cur.y + dy! });
+          }
+        }
+      }
+      expect(visited.size).toBe(cells.length);
+    };
+
+    const line = generateWallShapeCells('line', { x: -4, y: -3 }, { x: 4, y: 2 });
+    const rect = generateWallShapeCells('rect', { x: -5, y: -4 }, { x: 5, y: 4 });
+    const circle = generateWallShapeCells('circle', { x: 0, y: 0 }, { x: 6, y: 0 });
+    const octagon = generateWallShapeCells('octagon', { x: 0, y: 0 }, { x: 5, y: 3 });
+    const freehand = generateWallShapeCells(
+      'freehand',
+      { x: -6, y: 0 },
+      { x: 6, y: 0 },
+      [
+        { x: -6, y: 0 },
+        { x: -2, y: -4 },
+        { x: 3, y: 3 },
+        { x: 6, y: 0 },
+      ],
+    );
+
+    assert4Connected(line);
+    assert4Connected(rect);
+    assert4Connected(circle);
+    assert4Connected(octagon);
+    assert4Connected(freehand);
+    expect(rect.length).toBe(36); // 2*(10+8) exact closed perimeter
+    expect(circle.length).toBeGreaterThanOrEqual(32);
+
+    const sim = new SimEngine(149207);
+    sim.foundVillage(0, 0);
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Madera, 150, 1, 'Prueba murallas');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Piedra, 150, 1, 'Prueba murallas');
+    sim.ledger.transfer('WORLD_SOURCE', 'TOWN_TREASURY', ResourceId.Monedas, 150, 1, 'Prueba murallas');
+
+    // Place full circular wall batch at level 1
+    const circleRes = sim.placeWallBatch(circle, 1);
+    expect(circleRes.built).toBeGreaterThanOrEqual(24);
+    expect(circleRes.insufficient).toBe(0);
+
+    // Upgrade part of the circle by dragging a level-2 wall batch right over it
+    const upgradeRes = sim.placeWallBatch(circle.slice(0, 6), 2);
+    expect(upgradeRes.upgraded).toBeGreaterThanOrEqual(4);
+
+    // Punch a fortified Gate right into an existing Palisade tile!
+    const existingWall = sim.buildSnapshot().buildings.find((b) => b.kind === BuildingKind.Palisade)!;
+    expect(existingWall).toBeDefined();
+    const gateRes = sim.placeBuilding(BuildingKind.Gate, existingWall.x, existingWall.y, 1);
+    expect(gateRes.ok).toBe(true);
+    const converted = sim.buildSnapshot().buildings.find((b) => b.id === gateRes.buildingId)!;
+    expect(converted.kind).toBe(BuildingKind.Gate);
+
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
+  });
 });

@@ -6,7 +6,11 @@ import {
   type ArchitectTool,
   BUILDING_LABELS,
   BuildingKind,
+  ResourceId,
   type SculptMode,
+  WALL_SHAPE_LABELS,
+  WALL_TIERS,
+  type WallShapeMode,
 } from './core/constants.ts';
 import {
   type LlmConfig,
@@ -18,6 +22,7 @@ import {
 } from './core/types.ts';
 import { DioramaCamera } from './render/camera.ts';
 import { pickEntityAtScreen3D, screenToWorld3D } from './render/projection.ts';
+import type { WallPreviewCell } from './render/weather3d.ts';
 import { WorldRenderer } from './render/worldRenderer.ts';
 import { SaveManager } from './save/saveManager.ts';
 import { FrameMetrics, type FrameTelemetrySnapshot } from './telemetry/frameMetrics.ts';
@@ -25,6 +30,8 @@ import { BuildBar } from './ui/buildBar.ts';
 import { HudController } from './ui/hudController.ts';
 import { InspectSheet } from './ui/inspectSheet.ts';
 import { KingdomDrawer } from './ui/kingdomDrawer.ts';
+import { riverSignedDistance } from './world/noise.ts';
+import { generateWallShapeCells, type WallGridCell } from './world/wallGeometry.ts';
 
 const SPEED_CYCLE = [1, 2, 4, 0] as const;
 const DEFAULT_SEED = 149207;
@@ -46,6 +53,24 @@ declare global {
       orbitCamera: (deltaYaw: number, deltaPitch?: number) => void;
       zoomCamera: (distance: number) => void;
       placeBuilding: (kind: BuildingKind, wx: number, wy: number, level?: number) => void;
+      placeWallShape: (
+        shape: WallShapeMode,
+        x0: number,
+        y0: number,
+        x1: number,
+        y1: number,
+        level?: number,
+        freehand?: WallGridCell[],
+      ) => number;
+      previewWallShape: (
+        shape: WallShapeMode,
+        x0: number,
+        y0: number,
+        x1: number,
+        y1: number,
+        freehand?: WallGridCell[],
+      ) => number;
+      clearWallPreview: () => void;
       upgradeBuilding: (buildingId: number) => void;
       moveBuilding: (buildingId: number, wx: number, wy: number) => void;
       demolishAt: (wx: number, wy: number, buildingId?: number) => void;
@@ -110,6 +135,108 @@ async function boot(): Promise<void> {
   let activeTool: ArchitectTool = 'explore';
   let movingBuildingId = -1;
   let hoverWorld: { wx: number; wz: number } | null = null;
+  let wallDragState: {
+    shape: WallShapeMode;
+    start: WallGridCell;
+    end: WallGridCell;
+    freehand: WallGridCell[];
+  } | null = null;
+  let wallPreviewCells: WallPreviewCell[] = [];
+
+  const evaluateWallPreview = (cells: readonly WallGridCell[], shape: WallShapeMode, level: number): WallPreviewCell[] => {
+    const snap = latestSnapshot;
+    const tier = WALL_TIERS[Math.max(0, Math.min(WALL_TIERS.length - 1, level - 1))]!;
+    let remWood = snap
+      ? (snap.treasury[ResourceId.Madera] ?? 0) + (snap.marketStock[ResourceId.Madera] ?? 0)
+      : 9999;
+    let remStone = snap
+      ? (snap.treasury[ResourceId.Piedra] ?? 0) + (snap.marketStock[ResourceId.Piedra] ?? 0)
+      : 9999;
+    let remIron = snap
+      ? (snap.treasury[ResourceId.Hierro] ?? 0) + (snap.marketStock[ResourceId.Hierro] ?? 0)
+      : 9999;
+    let remCoin = snap
+      ? (snap.treasury[ResourceId.Monedas] ?? 0) + (snap.marketStock[ResourceId.Monedas] ?? 0)
+      : 9999;
+
+    const preview: WallPreviewCell[] = [];
+    let affordableCount = 0;
+    let blockedCount = 0;
+    let chargeableCount = 0;
+
+    for (const c of cells) {
+      let blocked = false;
+      let alreadyCovered = false;
+      if (snap) {
+        const distOrigin = Math.hypot(c.x, c.y);
+        const rDist = riverSignedDistance(snap.seed, c.x, c.y);
+        const effRiver = distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
+        if (effRiver < 0) blocked = true;
+        if (!blocked) {
+          for (const b of snap.buildings) {
+            const dist = Math.hypot(c.x - b.x, c.y - b.y);
+            if (b.kind === BuildingKind.Palisade || b.kind === BuildingKind.Gate) {
+              if (dist < 0.65) {
+                if (b.level >= level) alreadyCovered = true;
+                break;
+              }
+            } else if (dist < 1.35) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (blocked) {
+        blockedCount++;
+        preview.push({ x: c.x, y: c.y, status: 'blocked' });
+        continue;
+      }
+      if (alreadyCovered) {
+        preview.push({ x: c.x, y: c.y, status: 'ok' });
+        continue;
+      }
+
+      chargeableCount++;
+      if (remWood >= tier.wood && remStone >= tier.stone && remIron >= tier.iron && remCoin >= tier.coin) {
+        remWood -= tier.wood;
+        remStone -= tier.stone;
+        remIron -= tier.iron;
+        remCoin -= tier.coin;
+        affordableCount++;
+        preview.push({ x: c.x, y: c.y, status: 'ok' });
+      } else {
+        preview.push({ x: c.x, y: c.y, status: 'funds' });
+      }
+    }
+
+    const shapeLabel = WALL_SHAPE_LABELS.find((s) => s.id === shape)?.label ?? 'Muralla';
+    const totalWood = chargeableCount * tier.wood;
+    const totalStone = chargeableCount * tier.stone;
+    const totalIron = chargeableCount * tier.iron;
+    const totalCoin = chargeableCount * tier.coin;
+    const costParts: string[] = [];
+    if (totalWood > 0) costParts.push(`${totalWood} Ma`);
+    if (totalStone > 0) costParts.push(`${totalStone} Pi`);
+    if (totalIron > 0) costParts.push(`${totalIron} Hi`);
+    if (totalCoin > 0) costParts.push(`${totalCoin} Mo`);
+    const costStr = costParts.length > 0 ? ` (${costParts.join(', ')})` : '';
+    const extraInfo =
+      affordableCount < chargeableCount
+        ? ` · Alcanza para ${affordableCount}/${chargeableCount} ahora`
+        : blockedCount > 0
+          ? ` · ${blockedCount} sobre agua/obra`
+          : ' · Suelta para construir';
+    buildBar.setWallDragSummary(`${shapeLabel} · ${cells.length} tramos${costStr}${extraInfo}`);
+    return preview;
+  };
+
+  const clearWallDrag = (): void => {
+    wallDragState = null;
+    wallPreviewCells = [];
+    buildBar.setWallDragSummary(null);
+  };
 
   const camera = new DioramaCamera(
     canvas,
@@ -282,6 +409,85 @@ async function boot(): Promise<void> {
     hoverWorld = { wx: wp.wx, wz: wp.wy };
   });
 
+  // Tactile drag-to-draw walls (1-finger / left-drag draws Line, Square, Circle, Octagon or Freehand; 2-finger pinch still moves camera!)
+  camera.setPrimaryDragHooks({
+    shouldCapture: () => activeTool === 'build_wall' && !kingdomDrawer.isOpen() && latestSnapshot !== null,
+    onStart: (sx, sy) => {
+      hud.closePopover();
+      const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
+      const startCell: WallGridCell = { x: Math.round(wp.wx), y: Math.round(wp.wy) };
+      const shape = buildBar.getWallShape();
+      wallDragState = {
+        shape,
+        start: startCell,
+        end: startCell,
+        freehand: [startCell],
+      };
+      wallPreviewCells = evaluateWallPreview([startCell], shape, buildBar.getWallLevel());
+    },
+    onMove: (sx, sy) => {
+      if (!wallDragState) return;
+      const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
+      const curCell: WallGridCell = { x: Math.round(wp.wx), y: Math.round(wp.wy) };
+      if (wallDragState.shape === 'freehand') {
+        const last = wallDragState.freehand[wallDragState.freehand.length - 1];
+        if (!last || last.x !== curCell.x || last.y !== curCell.y) {
+          wallDragState.freehand.push(curCell);
+          wallDragState.end = curCell;
+        }
+      } else {
+        if (wallDragState.end.x === curCell.x && wallDragState.end.y === curCell.y) return;
+        wallDragState.end = curCell;
+      }
+      const cells = generateWallShapeCells(
+        wallDragState.shape,
+        wallDragState.start,
+        wallDragState.end,
+        wallDragState.freehand,
+      );
+      wallPreviewCells = evaluateWallPreview(cells, wallDragState.shape, buildBar.getWallLevel());
+    },
+    onEnd: (sx, sy) => {
+      if (!wallDragState) return;
+      const wp = screenToWorld3D(sx, sy, camera, renderer.screenWidth, renderer.screenHeight);
+      const endCell: WallGridCell = { x: Math.round(wp.wx), y: Math.round(wp.wy) };
+      wallDragState.end = endCell;
+      if (wallDragState.shape === 'freehand') {
+        const last = wallDragState.freehand[wallDragState.freehand.length - 1];
+        if (!last || last.x !== endCell.x || last.y !== endCell.y) {
+          wallDragState.freehand.push(endCell);
+        }
+      }
+      const cells = generateWallShapeCells(
+        wallDragState.shape,
+        wallDragState.start,
+        wallDragState.end,
+        wallDragState.freehand,
+      );
+      const level = buildBar.getWallLevel();
+      clearWallDrag();
+      if (cells.length === 1) {
+        const only = cells[0]!;
+        postWorker({
+          type: 'placeBuilding',
+          kind: BuildingKind.Palisade,
+          worldX: only.x,
+          worldY: only.y,
+          level,
+        });
+      } else if (cells.length > 1) {
+        postWorker({
+          type: 'placeWallBatch',
+          cells,
+          level,
+        });
+      }
+    },
+    onCancel: () => {
+      clearWallDrag();
+    },
+  });
+
   hud = new HudController(hudRoot, {
     onCycleSpeed: () => {
       speedIndex = (speedIndex + 1) % SPEED_CYCLE.length;
@@ -322,12 +528,16 @@ async function boot(): Promise<void> {
     onSelectTool: (tool) => {
       activeTool = tool;
       movingBuildingId = -1;
+      clearWallDrag();
       if (tool !== 'explore' && inspectSheet.isOpen()) {
         selection = null;
         inspectSheet.setTarget(null, null);
       }
     },
     onSelectWallLevel: () => {},
+    onSelectWallShape: () => {
+      clearWallDrag();
+    },
     onCycleWeather: () => {
       postWorker({ type: 'cycleWeather' });
     },
@@ -337,12 +547,14 @@ async function boot(): Promise<void> {
     onFoundHere: () => {
       postWorker({ type: 'foundVillage' });
       activeTool = 'explore';
+      clearWallDrag();
       buildBar.openWithTool('build_house');
       hud.setBuildActive(true);
     },
     onClose: () => {
       activeTool = 'explore';
       movingBuildingId = -1;
+      clearWallDrag();
       hud.setBuildActive(false);
     },
   });
@@ -533,6 +745,7 @@ async function boot(): Promise<void> {
       dtSec,
       activeTool,
       hoverWorld,
+      wallPreviewCells,
     );
 
     const entityCount = latestSnapshot
@@ -604,6 +817,19 @@ async function boot(): Promise<void> {
     },
     placeBuilding: (kind, wx, wy, level = 1) => {
       postWorker({ type: 'placeBuilding', kind, worldX: wx, worldY: wy, level });
+    },
+    placeWallShape: (shape, x0, y0, x1, y1, level = 1, freehand) => {
+      const cells = generateWallShapeCells(shape, { x: x0, y: y0 }, { x: x1, y: y1 }, freehand);
+      postWorker({ type: 'placeWallBatch', cells, level });
+      return cells.length;
+    },
+    previewWallShape: (shape, x0, y0, x1, y1, freehand) => {
+      const cells = generateWallShapeCells(shape, { x: x0, y: y0 }, { x: x1, y: y1 }, freehand);
+      wallPreviewCells = evaluateWallPreview(cells, shape, buildBar.getWallLevel());
+      return cells.length;
+    },
+    clearWallPreview: () => {
+      clearWallDrag();
     },
     upgradeBuilding: (buildingId) => {
       postWorker({ type: 'upgradeBuilding', buildingId });

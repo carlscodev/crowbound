@@ -13,7 +13,7 @@ import {
 import { GrassField3D } from './grass3d.ts';
 import { TerrainSystem3D } from './terrain3d.ts';
 import { type WaterShader3DHandle, createWaterShader3D } from './waterShader.ts';
-import { WeatherAndPreview3D } from './weather3d.ts';
+import { WeatherAndPreview3D, type WallPreviewCell } from './weather3d.ts';
 
 const DYNAMIC_LIGHT_POOL_SIZE = 3;
 
@@ -186,6 +186,7 @@ export class WorldRenderer {
     dtSec = 1 / 60,
     activeTool: ArchitectTool = 'explore',
     hoverWorld: { wx: number; wz: number } | null = null,
+    wallPreviewCells?: readonly WallPreviewCell[],
   ): void {
     camera.setAspect(this.screenWidth, this.screenHeight);
 
@@ -316,8 +317,18 @@ export class WorldRenderer {
       }
     }
 
-    // 5. Update 3D clouds, gravity-driven slanted rain & 3D architect cursor ring
-    this.weatherFx.update(camera.targetX, camera.targetZ, snapshot, nf, elapsedSec, activeTool, hoverWorld, fastH);
+    // 5. Update 3D clouds, gravity-driven slanted rain, single cursor ring & dragged wall geometry ghost preview
+    this.weatherFx.update(
+      camera.targetX,
+      camera.targetZ,
+      snapshot,
+      nf,
+      elapsedSec,
+      activeTool,
+      hoverWorld,
+      fastH,
+      wallPreviewCells,
+    );
 
     // 6. Refresh 3D shadow map on geometry edits or cleanly at 5 Hz cadence for moving entities
     if (terrainChanged || bldChanged || propsChanged || this.frameCounter % 12 === 0) {

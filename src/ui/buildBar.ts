@@ -1,6 +1,8 @@
 import {
   type ArchitectTool,
+  WALL_SHAPE_LABELS,
   WALL_TIERS,
+  type WallShapeMode,
   WEATHER_LABELS,
   WeatherKind,
 } from '../core/constants.ts';
@@ -9,6 +11,7 @@ import type { WorldSnapshot } from '../core/types.ts';
 export interface BuildBarCallbacks {
   onSelectTool: (tool: ArchitectTool) => void;
   onSelectWallLevel: (level: number) => void;
+  onSelectWallShape: (shape: WallShapeMode) => void;
   onCycleWeather: () => void;
   onSummonSettlers: () => void;
   onFoundHere: () => void;
@@ -41,8 +44,8 @@ const TOOL_BUTTONS: readonly { id: ArchitectTool; label: string; cat: BuildCateg
   { id: 'build_market', label: 'Mercado', cat: 'produccion', hint: 'Puesto de Mercado (6 Ma, 1 Pi, 6 Mo). Activa comercio y atrae viajeros.' },
   { id: 'build_smithy', label: 'Herrería', cat: 'produccion', hint: 'Herrería y Armería (6 Ma, 6 Pi, 2 Hi, 12 Mo). Forja armas y herramientas.' },
   // Defensa
-  { id: 'build_wall', label: 'Muralla', cat: 'defensa', hint: 'Toca casillas contiguas para unir murallas conectadas sin huecos (N1-N6).' },
-  { id: 'build_gate', label: 'Puerta', cat: 'defensa', hint: 'Puerta Fortificada (N1-N6). Permite paso aliado y frena saqueadores.' },
+  { id: 'build_wall', label: 'Muralla', cat: 'defensa', hint: 'Arrastra para trazar murallas en Línea, Cuadrado, Redondo, Octógono o Libre (N1-N6).' },
+  { id: 'build_gate', label: 'Puerta', cat: 'defensa', hint: 'Puerta Fortificada (N1-N6). Toca una muralla existente para abrir una entrada en ella.' },
   { id: 'build_tower', label: 'Torre Vigía', cat: 'defensa', hint: 'Torre de Vigía N1-N3 (8 Ma, 2 Pi, 6 Mo). Dispara flechas a lobos y saqueadores.' },
   // Terreno
   { id: 'sculpt_flatten', label: 'Aplanar', cat: 'terreno', hint: 'Toca el suelo para aplanar una meseta uniforme lista para edificar.' },
@@ -65,6 +68,7 @@ export class BuildBar {
   private readonly pioneerSubEl: HTMLDivElement;
   private readonly rootEl: HTMLDivElement;
   private readonly hintEl: HTMLDivElement;
+  private readonly wallShapeRowEl: HTMLDivElement;
   private readonly wallRowEl: HTMLDivElement;
   private readonly stripEl: HTMLDivElement;
   private readonly weatherBtn: HTMLButtonElement;
@@ -75,6 +79,8 @@ export class BuildBar {
   private activeCat: BuildCategory = 'aldea';
   private activeTool: ArchitectTool = 'explore';
   private wallLevel = 1;
+  private wallShape: WallShapeMode = 'line';
+  private wallDragSummary: string | null = null;
   private movingBuildingLabel = '';
 
   constructor(mount: HTMLElement, callbacks: BuildBarCallbacks) {
@@ -125,6 +131,11 @@ export class BuildBar {
       (c) => `<button type="button" class="build-cat-tab ${c.id === 'aldea' ? 'is-active' : ''}" data-cat="${c.id}">${c.label}</button>`,
     ).join('');
 
+    const wallShapesHtml = WALL_SHAPE_LABELS.map(
+      (ws) =>
+        `<button type="button" class="wall-shape-chip ${ws.id === 'line' ? 'is-active' : ''}" data-wshape="${ws.id}" title="${ws.hint}">${ws.label}</button>`,
+    ).join('');
+
     const wallTiersHtml = WALL_TIERS.map(
       (wt) =>
         `<button type="button" class="wall-tier-chip ${wt.level === 1 ? 'is-active' : ''}" data-wlevel="${wt.level}" title="${wt.name}">N${wt.level} ${wt.name.split(' ').pop() ?? wt.name}</button>`,
@@ -140,6 +151,7 @@ export class BuildBar {
         </div>
       </div>
       <div class="build-hint" data-k="hint">Selecciona una obra o herramienta.</div>
+      <div class="wall-shape-row" data-k="wallShapeRow" hidden>${wallShapesHtml}</div>
       <div class="wall-tier-row" data-k="wallRow" hidden>${wallTiersHtml}</div>
       <div class="build-chip-strip" data-k="strip"></div>
     `;
@@ -147,6 +159,7 @@ export class BuildBar {
     mount.appendChild(this.rootEl);
 
     this.hintEl = this.rootEl.querySelector('[data-k="hint"]') as HTMLDivElement;
+    this.wallShapeRowEl = this.rootEl.querySelector('[data-k="wallShapeRow"]') as HTMLDivElement;
     this.wallRowEl = this.rootEl.querySelector('[data-k="wallRow"]') as HTMLDivElement;
     this.stripEl = this.rootEl.querySelector('[data-k="strip"]') as HTMLDivElement;
     this.weatherBtn = this.rootEl.querySelector('[data-act="weather"]') as HTMLButtonElement;
@@ -154,7 +167,9 @@ export class BuildBar {
     this.renderCategoryChips();
 
     this.rootEl.addEventListener('click', (ev) => {
-      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-cat], [data-tool], [data-wlevel], [data-act]');
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+        '[data-cat], [data-tool], [data-wlevel], [data-wshape], [data-act]',
+      );
       if (!target) return;
       if (target.dataset.act === 'close') {
         this.close();
@@ -171,6 +186,9 @@ export class BuildBar {
       } else if (target.dataset.wlevel) {
         this.setWallLevel(Number(target.dataset.wlevel));
         this.callbacks.onSelectWallLevel(this.wallLevel);
+      } else if (target.dataset.wshape) {
+        this.setWallShape(target.dataset.wshape as WallShapeMode);
+        this.callbacks.onSelectWallShape(this.wallShape);
       }
     });
   }
@@ -203,6 +221,23 @@ export class BuildBar {
 
   getWallLevel(): number {
     return this.wallLevel;
+  }
+
+  getWallShape(): WallShapeMode {
+    return this.wallShape;
+  }
+
+  setWallShape(shape: WallShapeMode): void {
+    this.wallShape = shape;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-wshape]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.wshape === shape);
+    });
+    this.refreshHint();
+  }
+
+  setWallDragSummary(summary: string | null): void {
+    this.wallDragSummary = summary;
+    this.refreshHint();
   }
 
   toggle(): boolean {
@@ -242,7 +277,9 @@ export class BuildBar {
       btn.classList.toggle('is-active', btn.dataset.tool === tool);
     });
     const showWallTiers = tool === 'build_wall' || tool === 'build_gate';
+    this.wallShapeRowEl.hidden = tool !== 'build_wall';
     this.wallRowEl.hidden = !showWallTiers;
+    if (tool !== 'build_wall') this.wallDragSummary = null;
     this.refreshHint();
   }
 
@@ -273,6 +310,12 @@ export class BuildBar {
   }
 
   private refreshHint(): void {
+    if (this.wallDragSummary) {
+      this.hintEl.textContent = this.wallDragSummary;
+      this.hintEl.classList.add('is-live-drag');
+      return;
+    }
+    this.hintEl.classList.remove('is-live-drag');
     if (this.activeTool === 'move' && this.movingBuildingLabel) {
       this.hintEl.textContent = `Moviendo ${this.movingBuildingLabel}: toca el nuevo terreno donde ubicarlo.`;
       return;
@@ -285,7 +328,12 @@ export class BuildBar {
         if (tier.stone > 0) parts.push(`${tier.stone} Pi`);
         if (tier.iron > 0) parts.push(`${tier.iron} Hi`);
         if (tier.coin > 0) parts.push(`${tier.coin} Mo`);
-        this.hintEl.textContent = `${tier.name} (${parts.join(', ')}): toca casillas para unir muralla.`;
+        if (this.activeTool === 'build_wall') {
+          const shapeInfo = WALL_SHAPE_LABELS.find((s) => s.id === this.wallShape);
+          this.hintEl.textContent = `${tier.name} (${parts.join(', ')}/tramo) · ${shapeInfo?.hint ?? 'Arrastra para construir muralla.'}`;
+        } else {
+          this.hintEl.textContent = `Puerta ${tier.name} (${parts.join(', ')}): toca una muralla o el suelo para abrir entrada.`;
+        }
         return;
       }
     }

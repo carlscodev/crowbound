@@ -144,6 +144,12 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         sendSnapshot();
         break;
       }
+      case 'placeWallBatch': {
+        if (!engine) break;
+        engine.placeWallBatch(msg.cells, msg.level ?? 1);
+        sendSnapshot();
+        break;
+      }
       case 'moveBuilding': {
         if (!engine) break;
         engine.moveBuilding(msg.buildingId, msg.worldX, msg.worldY);

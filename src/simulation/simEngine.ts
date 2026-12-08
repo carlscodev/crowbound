@@ -64,8 +64,10 @@ import {
   foundVillageAt,
   movePlayerBuilding,
   placePlayerBuilding,
+  placePlayerWallBatch,
   sculptPlayerTerrain,
   upgradePlayerBuilding,
+  type WallBatchResult,
 } from './buildingActions.ts';
 import { resolveEntityCollisions } from './collisions.ts';
 import {
@@ -972,6 +974,22 @@ export class SimEngine {
       kind,
       worldX,
       worldY,
+      level,
+      this.settlementX,
+      this.settlementY,
+      this.palisadeRadius,
+      this.tick,
+      this.getDay(),
+      this.pendingAudio,
+    );
+  }
+
+  placeWallBatch(cells: readonly { x: number; y: number }[], level = 1): WallBatchResult {
+    return placePlayerWallBatch(
+      this.ecs,
+      this.chunks,
+      this.ledger,
+      cells,
       level,
       this.settlementX,
       this.settlementY,

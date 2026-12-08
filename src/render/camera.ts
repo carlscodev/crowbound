@@ -10,6 +10,14 @@ export interface CameraBounds {
 const DEFAULT_YAW = 0.42;
 const DEFAULT_PITCH = 0.78;
 
+export interface PrimaryDragHooks {
+  shouldCapture: () => boolean;
+  onStart: (screenX: number, screenY: number) => void;
+  onMove: (screenX: number, screenY: number) => void;
+  onEnd: (screenX: number, screenY: number) => void;
+  onCancel: () => void;
+}
+
 /**
  * Tactile 3D Perspective Diorama Camera:
  * - 1-finger drag / Left-mouse drag: smooth inertial ground-plane pan aligned with camera yaw
@@ -39,12 +47,16 @@ export class DioramaCamera {
   private dragOrigin: { x: number; y: number } | null = null;
   private dragMoved = false;
   private orbitMode = false;
+  private capturingToolDrag = false;
   private lastPinchDist = 0;
   private lastPinchAngle = 0;
+  private lastPinchMidX = 0;
+  private lastPinchMidY = 0;
   private readonly keysHeld = new Set<string>();
 
   private readonly onTapCallback: (screenX: number, screenY: number) => void;
   private readonly onInteractCallback: () => void;
+  private primaryDragHooks: PrimaryDragHooks | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndcScratch = new THREE.Vector2();
@@ -82,6 +94,10 @@ export class DioramaCamera {
     this.syncCameraTransform();
   }
 
+  setPrimaryDragHooks(hooks: PrimaryDragHooks | null): void {
+    this.primaryDragHooks = hooks;
+  }
+
   /** Normalized compatibility zoom metric (used for hit-slop scaling) */
   get zoom(): number {
     return 24 / Math.max(8, this.distance);
@@ -112,7 +128,17 @@ export class DioramaCamera {
       this.orbitMode = e.button === 2 || e.shiftKey;
       this.vx = 0;
       this.vz = 0;
+      if (!this.orbitMode && e.button === 0 && this.primaryDragHooks?.shouldCapture()) {
+        this.capturingToolDrag = true;
+        this.primaryDragHooks.onStart(e.clientX, e.clientY);
+      } else {
+        this.capturingToolDrag = false;
+      }
     } else if (this.pointers.size === 2) {
+      if (this.capturingToolDrag) {
+        this.capturingToolDrag = false;
+        this.primaryDragHooks?.onCancel();
+      }
       this.dragMoved = true;
       const pts = Array.from(this.pointers.values());
       const a = pts[0];
@@ -120,6 +146,8 @@ export class DioramaCamera {
       if (a && b) {
         this.lastPinchDist = Math.hypot(a.x - b.x, a.y - b.y);
         this.lastPinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
+        this.lastPinchMidX = (a.x + b.x) * 0.5;
+        this.lastPinchMidY = (a.y + b.y) * 0.5;
       }
     }
   };
@@ -134,6 +162,10 @@ export class DioramaCamera {
     if (this.pointers.size === 1) {
       if (this.dragOrigin && Math.hypot(e.clientX - this.dragOrigin.x, e.clientY - this.dragOrigin.y) > 9) {
         this.dragMoved = true;
+      }
+      if (this.capturingToolDrag) {
+        this.primaryDragHooks?.onMove(e.clientX, e.clientY);
+        return;
       }
       if (this.dragMoved) {
         if (this.orbitMode || e.shiftKey) {
@@ -164,10 +196,23 @@ export class DioramaCamera {
       if (a && b) {
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
         const angle = Math.atan2(b.y - a.y, b.x - a.x);
+        const midX = (a.x + b.x) * 0.5;
+        const midY = (a.y + b.y) * 0.5;
 
         if (this.lastPinchDist > 12) {
           const factor = this.lastPinchDist / Math.max(12, dist);
           this.distance = Math.max(this.minDistance, Math.min(this.maxDistance, this.distance * factor));
+
+          // 2-finger pan so mobile players can still move camera smoothly while drawing walls with 1 finger
+          const mdx = midX - this.lastPinchMidX;
+          const mdy = midY - this.lastPinchMidY;
+          if (Math.hypot(mdx, mdy) < 90) {
+            const panScale = this.distance * 0.00135;
+            const cosY = Math.cos(this.yaw);
+            const sinY = Math.sin(this.yaw);
+            this.targetX += (-mdx * cosY + mdy * -sinY) * panScale;
+            this.targetZ += (-mdx * -sinY + mdy * -cosY) * panScale;
+          }
         }
 
         let dAng = angle - this.lastPinchAngle;
@@ -179,6 +224,8 @@ export class DioramaCamera {
 
         this.lastPinchDist = dist;
         this.lastPinchAngle = angle;
+        this.lastPinchMidX = midX;
+        this.lastPinchMidY = midY;
       }
     }
   };
@@ -186,8 +233,16 @@ export class DioramaCamera {
   private readonly onPointerUp = (e: PointerEvent): void => {
     const wasSingle = this.pointers.size === 1;
     const wasRight = this.orbitMode;
+    const wasToolDrag = this.capturingToolDrag;
     this.pointers.delete(e.pointerId);
-    if (wasSingle && !this.dragMoved && !wasRight && e.type === 'pointerup') {
+    if (wasToolDrag && this.pointers.size === 0) {
+      this.capturingToolDrag = false;
+      if (e.type === 'pointerup') {
+        this.primaryDragHooks?.onEnd(e.clientX, e.clientY);
+      } else {
+        this.primaryDragHooks?.onCancel();
+      }
+    } else if (wasSingle && !this.dragMoved && !wasRight && e.type === 'pointerup') {
       this.onTapCallback(e.clientX, e.clientY);
     }
     if (this.pointers.size < 2) {
@@ -195,6 +250,7 @@ export class DioramaCamera {
     }
     if (this.pointers.size === 0) {
       this.orbitMode = false;
+      this.capturingToolDrag = false;
     }
   };
 

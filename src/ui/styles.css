@@ -525,6 +525,11 @@ body {
   flex: 1;
 }
 
+.build-hint.is-live-drag {
+  color: #79f2ad;
+  font-weight: 600;
+}
+
 .build-top-actions {
   display: flex;
   gap: 6px;
@@ -569,10 +574,12 @@ body {
   color: var(--accent);
 }
 
+.wall-shape-row[hidden],
 .wall-tier-row[hidden] {
   display: none;
 }
 
+.wall-shape-row,
 .wall-tier-row,
 .build-chip-strip {
   display: flex;
@@ -593,6 +600,7 @@ body {
 }
 
 .build-chip,
+.wall-shape-chip,
 .wall-tier-chip {
   flex: 0 0 auto;
   min-height: 44px;
@@ -609,10 +617,21 @@ body {
   transition: border-color var(--ease-ui), background var(--ease-ui), color var(--ease-ui);
 }
 
+.wall-shape-chip,
 .wall-tier-chip {
   min-height: 34px;
   padding: 0 10px;
   font-size: 11px;
+}
+
+.wall-shape-chip {
+  border-color: rgba(118, 227, 155, 0.32);
+}
+
+.wall-shape-chip.is-active {
+  border-color: #76e39b;
+  background: rgba(118, 227, 155, 0.22);
+  color: #9bf7be;
 }
 
 .build-chip.is-active,

@@ -388,6 +388,7 @@ export type WorkerInMessage =
   | { type: 'foundVillage'; worldX?: number; worldY?: number }
   | { type: 'summonSettlers' }
   | { type: 'placeBuilding'; kind: BuildingKind; worldX: number; worldY: number; level?: number }
+  | { type: 'placeWallBatch'; cells: { x: number; y: number }[]; level?: number }
   | { type: 'moveBuilding'; buildingId: number; worldX: number; worldY: number }
   | { type: 'upgradeBuilding'; buildingId: number }
   | { type: 'demolishAt'; worldX: number; worldY: number; buildingId?: number }

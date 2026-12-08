@@ -1,7 +1,18 @@
 import * as THREE from 'three';
 import { type ArchitectTool } from '../core/constants.ts';
 import type { WorldSnapshot } from '../core/types.ts';
+import { MAX_WALL_BATCH_CELLS } from '../world/wallGeometry.ts';
 import { mergeColoredGeometries, sampleTerrainHeight } from './geometryKit.ts';
+
+export interface WallPreviewCell {
+  x: number;
+  y: number;
+  status: 'ok' | 'funds' | 'blocked';
+}
+
+const C_WALL_OK = new THREE.Color(0x5eeea0);
+const C_WALL_FUNDS = new THREE.Color(0xf7cf56);
+const C_WALL_BLOCKED = new THREE.Color(0xf05c5c);
 
 const CLOUD_COUNT = 14;
 const RAIN_COUNT_DESKTOP = 300;
@@ -27,6 +38,8 @@ export class WeatherAndPreview3D {
   private readonly rainMesh: THREE.InstancedMesh;
   private readonly previewMat: THREE.MeshBasicMaterial;
   private readonly previewMesh: THREE.Mesh;
+  private readonly wallPreviewMat: THREE.MeshBasicMaterial;
+  private readonly wallPreviewMesh: THREE.InstancedMesh;
 
   private readonly rainSeeds: Float32Array;
   private readonly maxRain: number;
@@ -90,6 +103,24 @@ export class WeatherAndPreview3D {
     this.previewMesh.visible = false;
     this.previewMesh.renderOrder = 6;
     this.group.add(this.previewMesh);
+
+    // 1-draw-call live glowing voxel preview for dragged multi-tile walls (line, rect, circle, octagon, freehand)
+    this.wallPreviewMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.64,
+      depthWrite: false,
+    });
+    this.wallPreviewMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.94, 1.36, 0.94),
+      this.wallPreviewMat,
+      MAX_WALL_BATCH_CELLS,
+    );
+    this.wallPreviewMesh.count = 0;
+    this.wallPreviewMesh.visible = false;
+    this.wallPreviewMesh.frustumCulled = false;
+    this.wallPreviewMesh.renderOrder = 7;
+    this.group.add(this.wallPreviewMesh);
   }
 
   update(
@@ -101,6 +132,7 @@ export class WeatherAndPreview3D {
     activeTool: ArchitectTool,
     hoverWorld: { wx: number; wz: number } | null,
     heightSampler: (wx: number, wz: number) => number = (x, z) => sampleTerrainHeight(snapshot.seed, x, z),
+    wallPreviewCells?: readonly WallPreviewCell[],
   ): void {
     const wxDir = Math.cos(snapshot.windAngle);
     const wzDir = Math.sin(snapshot.windAngle);
@@ -167,32 +199,58 @@ export class WeatherAndPreview3D {
     }
 
     // 3. Tactile 3D Ground Preview Cursor Ring for Architect Tools
-    if (activeTool !== 'explore' && hoverWorld) {
-      const isGridSnap = activeTool === 'build_wall' || activeTool === 'build_gate';
-      const px = isGridSnap ? Math.round(hoverWorld.wx) : hoverWorld.wx;
-      const pz = isGridSnap ? Math.round(hoverWorld.wz) : hoverWorld.wz;
-      const py = heightSampler(px, pz) + 0.09;
-
-      const isSculpt =
-        activeTool === 'sculpt_flatten' || activeTool === 'sculpt_raise' || activeTool === 'sculpt_lower';
-      const isFound = activeTool === 'found';
-      const radius = isFound ? 6.5 : isSculpt ? 3.2 : isGridSnap ? 0.65 : activeTool === 'build_lantern' ? 0.5 : 1.05;
-
-      const colorHex =
-        activeTool === 'demolish'
-          ? 0xf05c5c
-          : activeTool === 'upgrade' || isFound
-            ? 0xf7cf56
-            : isSculpt
-              ? 0x76c2f5
-              : 0x76e39b;
-
-      this.previewMat.color.setHex(colorHex);
-      this.previewMesh.position.set(px, py, pz);
-      this.previewMesh.scale.setScalar(radius * (1 + Math.sin(elapsedSec * 5.5) * 0.03));
-      this.previewMesh.visible = true;
-    } else {
+    // 3. Live 3D glowing voxel wall batch preview (when dragging a wall shape) or single-tile cursor ring
+    const previewLen = wallPreviewCells ? Math.min(MAX_WALL_BATCH_CELLS, wallPreviewCells.length) : 0;
+    if (previewLen > 0 && wallPreviewCells) {
+      const pulse = 1 + Math.sin(elapsedSec * 7.5) * 0.04;
+      for (let i = 0; i < previewLen; i++) {
+        const cell = wallPreviewCells[i]!;
+        const gy = heightSampler(cell.x, cell.y);
+        DUMMY.position.set(cell.x, gy + 0.68, cell.y);
+        DUMMY.rotation.set(0, 0, 0);
+        DUMMY.scale.set(1, pulse, 1);
+        DUMMY.updateMatrix();
+        this.wallPreviewMesh.setMatrixAt(i, DUMMY.matrix);
+        this.wallPreviewMesh.setColorAt(
+          i,
+          cell.status === 'blocked' ? C_WALL_BLOCKED : cell.status === 'funds' ? C_WALL_FUNDS : C_WALL_OK,
+        );
+      }
+      this.wallPreviewMesh.count = previewLen;
+      this.wallPreviewMesh.instanceMatrix.needsUpdate = true;
+      if (this.wallPreviewMesh.instanceColor) this.wallPreviewMesh.instanceColor.needsUpdate = true;
+      this.wallPreviewMesh.visible = true;
       this.previewMesh.visible = false;
+    } else {
+      this.wallPreviewMesh.count = 0;
+      this.wallPreviewMesh.visible = false;
+      if (activeTool !== 'explore' && hoverWorld) {
+        const isGridSnap = activeTool === 'build_wall' || activeTool === 'build_gate';
+        const px = isGridSnap ? Math.round(hoverWorld.wx) : hoverWorld.wx;
+        const pz = isGridSnap ? Math.round(hoverWorld.wz) : hoverWorld.wz;
+        const py = heightSampler(px, pz) + 0.09;
+
+        const isSculpt =
+          activeTool === 'sculpt_flatten' || activeTool === 'sculpt_raise' || activeTool === 'sculpt_lower';
+        const isFound = activeTool === 'found';
+        const radius = isFound ? 6.5 : isSculpt ? 3.2 : isGridSnap ? 0.65 : activeTool === 'build_lantern' ? 0.5 : 1.05;
+
+        const colorHex =
+          activeTool === 'demolish'
+            ? 0xf05c5c
+            : activeTool === 'upgrade' || isFound
+              ? 0xf7cf56
+              : isSculpt
+                ? 0x76c2f5
+                : 0x76e39b;
+
+        this.previewMat.color.setHex(colorHex);
+        this.previewMesh.position.set(px, py, pz);
+        this.previewMesh.scale.setScalar(radius * (1 + Math.sin(elapsedSec * 5.5) * 0.03));
+        this.previewMesh.visible = true;
+      } else {
+        this.previewMesh.visible = false;
+      }
     }
   }
 }

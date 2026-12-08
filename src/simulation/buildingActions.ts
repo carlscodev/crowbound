@@ -198,8 +198,21 @@ export function placePlayerBuilding(
 
   const overlapId = hasOverlapBuilding(ecs, kind, x, y, -1);
   if (overlapId >= 0) {
-    // Tapping an existing wall/gate with the Wall tool seamlessly upgrades it!
     const okind = (ecs.bldKind[overlapId] ?? 0) as BuildingKind;
+    // Tapping an existing Palisade with the Gate tool converts that wall segment into a fortified Gate!
+    if (kind === BuildingKind.Gate && okind === BuildingKind.Palisade) {
+      const gateSurcharge: BuildCost = { wood: 2, stone: 0, iron: 0, coin: 0 };
+      if (!spendClosedLoopCost(ledger, gateSurcharge, tick, 'Conversión de muralla a Puerta Fortificada')) {
+        return { ok: false, buildingId: -1, reason: 'Necesitas 2 Madera para abrir una puerta en la muralla.' };
+      }
+      ecs.bldKind[overlapId] = BuildingKind.Gate;
+      ecs.bldLevel[overlapId] = Math.max(ecs.bldLevel[overlapId] ?? 1, level);
+      ecs.spawnFxBurst(FxBurstKind.Abundance, x, y, tick, 24);
+      audioEvents.push({ kind: 'hammer', intensity: 0.85 });
+      ecs.addChronicle(tick, day, 'Se abre una Puerta Fortificada en la muralla.', 'positive');
+      return { ok: true, buildingId: overlapId };
+    }
+    // Tapping an existing wall/gate with the Wall tool seamlessly upgrades it!
     if (
       (kind === BuildingKind.Palisade || kind === BuildingKind.Gate) &&
       (okind === BuildingKind.Palisade || okind === BuildingKind.Gate)
@@ -237,6 +250,129 @@ export function placePlayerBuilding(
   audioEvents.push({ kind: 'hammer', intensity: 0.8 });
   ecs.addChronicle(tick, day, `Se construye ${BUILDING_LABELS[kind]} en el valle.`, 'positive');
   return { ok: true, buildingId: bId };
+}
+
+export interface WallBatchResult {
+  built: number;
+  upgraded: number;
+  skipped: number;
+  insufficient: number;
+}
+
+export function placePlayerWallBatch(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  ledger: ResourceLedger,
+  cells: readonly { x: number; y: number }[],
+  level: number,
+  settlementX: number,
+  settlementY: number,
+  palisadeRadius: number,
+  tick: number,
+  day: number,
+  audioEvents: AudioCue[],
+): WallBatchResult {
+  const clampedLevel = Math.max(1, Math.min(WALL_TIERS.length, Math.round(level)));
+  const wallCost = getPlacementCost(BuildingKind.Palisade, clampedLevel);
+  const tierName = WALL_TIERS[clampedLevel - 1]?.name ?? 'Muralla';
+  const seen = new Set<string>();
+  const uniqueCells: { x: number; y: number }[] = [];
+
+  for (const raw of cells) {
+    if (uniqueCells.length >= 160) break;
+    const x = Math.round(raw.x);
+    const y = Math.round(raw.y);
+    const key = `${x},${y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueCells.push({ x, y });
+  }
+
+  let built = 0;
+  let upgraded = 0;
+  let skipped = 0;
+  let insufficient = 0;
+  const fxCoords: { x: number; y: number }[] = [];
+
+  for (const cell of uniqueCells) {
+    const { x, y } = cell;
+    if (chunks.isWater(x, y, tick)) {
+      skipped++;
+      continue;
+    }
+
+    const overlapId = hasOverlapBuilding(ecs, BuildingKind.Palisade, x, y, -1);
+    if (overlapId >= 0) {
+      const okind = (ecs.bldKind[overlapId] ?? 0) as BuildingKind;
+      if (okind === BuildingKind.Palisade || okind === BuildingKind.Gate) {
+        const curLvl = ecs.bldLevel[overlapId] ?? 1;
+        if (curLvl < clampedLevel) {
+          let didUpgrade = false;
+          while ((ecs.bldLevel[overlapId] ?? 1) < clampedLevel) {
+            const up = upgradePlayerBuilding(ecs, ledger, overlapId, tick, day, []);
+            if (!up.ok) {
+              insufficient++;
+              break;
+            }
+            didUpgrade = true;
+          }
+          if (didUpgrade) {
+            upgraded++;
+            fxCoords.push({ x, y });
+          }
+        } else {
+          skipped++;
+        }
+      } else {
+        skipped++;
+      }
+      continue;
+    }
+
+    if (!canAffordCost(ledger, wallCost)) {
+      insufficient++;
+      continue;
+    }
+
+    const inside = Math.hypot(x - settlementX, y - settlementY) <= palisadeRadius + 1.5;
+    const variant = Math.abs(Math.round(x * 7 + y * 13 + tick)) % 3;
+    const bId = ecs.spawnBuilding({
+      kind: BuildingKind.Palisade,
+      x,
+      y,
+      stage: 3,
+      level: clampedLevel,
+      ownerId: -1,
+      insidePerimeter: inside,
+      variant,
+    });
+    if (bId < 0) {
+      skipped++;
+      break;
+    }
+
+    spendClosedLoopCost(ledger, wallCost, tick, `Muralla continua (${tierName})`);
+    clearOverlappingProps(chunks, x, y, 0.6, tick);
+    built++;
+    fxCoords.push({ x, y });
+  }
+
+  const totalChanged = built + upgraded;
+  if (totalChanged > 0) {
+    const fxStride = Math.max(1, Math.floor(fxCoords.length / 6));
+    for (let i = 0; i < fxCoords.length; i += fxStride) {
+      const p = fxCoords[i]!;
+      ecs.spawnFxBurst(FxBurstKind.Abundance, p.x, p.y, tick, 22);
+    }
+    audioEvents.push({ kind: 'hammer', intensity: 0.95 });
+    const parts: string[] = [];
+    if (built > 0) parts.push(`${built} ${built === 1 ? 'tramo' : 'tramos'}`);
+    if (upgraded > 0) parts.push(`${upgraded} mejoras`);
+    const suffix = insufficient > 0 ? ` (faltaron recursos para ${insufficient})` : '';
+    ecs.addChronicle(tick, day, `Muralla de ${tierName}: ${parts.join(' y ')}${suffix}.`, 'positive');
+  }
+
+  return { built, upgraded, skipped, insufficient };
 }
 
 export function movePlayerBuilding(

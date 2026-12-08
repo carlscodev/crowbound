@@ -16,7 +16,7 @@ export const MAX_TRIBES = 4;
 export const MAX_TRIBE_MEMBERS = 48;
 export const MAX_RAIDERS = 24;
 export const MAX_CARRIAGES = 6;
-export const MAX_BUILDINGS = 384;
+export const MAX_BUILDINGS = 640;
 export const MAX_TERRAIN_EDITS = 2048;
 export const GRAVITY_MPS2 = 9.81;
 export const MEMORY_SLOTS = 32;
@@ -388,12 +388,12 @@ export const WALL_TIERS: readonly {
   coin: number;
   hp: number;
 }[] = [
-  { level: 1, name: 'Empalizada de Madera', wood: 3, stone: 0, iron: 0, coin: 0, hp: 100 },
-  { level: 2, name: 'Muro de Piedra', wood: 1, stone: 4, iron: 0, coin: 2, hp: 180 },
-  { level: 3, name: 'Piedra Fortificada', wood: 1, stone: 7, iron: 1, coin: 6, hp: 280 },
-  { level: 4, name: 'Muralla de Hierro', wood: 0, stone: 5, iron: 5, coin: 12, hp: 420 },
-  { level: 5, name: 'Bastión de Oro Real', wood: 0, stone: 6, iron: 4, coin: 28, hp: 580 },
-  { level: 6, name: 'Muralla de Obsidiana Áurea', wood: 0, stone: 8, iron: 6, coin: 48, hp: 820 },
+  { level: 1, name: 'Empalizada de Madera', wood: 1, stone: 0, iron: 0, coin: 0, hp: 100 },
+  { level: 2, name: 'Muro de Piedra', wood: 0, stone: 2, iron: 0, coin: 1, hp: 180 },
+  { level: 3, name: 'Piedra Fortificada', wood: 0, stone: 4, iron: 1, coin: 3, hp: 280 },
+  { level: 4, name: 'Muralla de Hierro', wood: 0, stone: 3, iron: 3, coin: 8, hp: 420 },
+  { level: 5, name: 'Bastión de Oro Real', wood: 0, stone: 4, iron: 3, coin: 18, hp: 580 },
+  { level: 6, name: 'Muralla de Obsidiana Áurea', wood: 0, stone: 5, iron: 4, coin: 32, hp: 820 },
 ];
 
 export const HOUSE_TIERS: readonly {
@@ -428,6 +428,16 @@ export const WEATHER_LABELS: readonly string[] = [
 ];
 
 export type SculptMode = 'flatten' | 'raise' | 'lower';
+
+export type WallShapeMode = 'line' | 'rect' | 'circle' | 'octagon' | 'freehand';
+
+export const WALL_SHAPE_LABELS: readonly { id: WallShapeMode; label: string; hint: string }[] = [
+  { id: 'line', label: 'Línea', hint: 'Arrastra de un punto a otro para trazar una muralla continua sin huecos.' },
+  { id: 'rect', label: 'Cuadrado', hint: 'Arrastra de esquina a esquina para rodear tu aldea en cuadrado o rectángulo.' },
+  { id: 'circle', label: 'Redondo', hint: 'Arrastra desde el centro hacia afuera para levantar una muralla circular.' },
+  { id: 'octagon', label: 'Octógono', hint: 'Arrastra desde el centro y gira para trazar una fortaleza octagonal.' },
+  { id: 'freehand', label: 'Libre', hint: 'Arrastra libremente dibujando curvas o la geometría que quieras.' },
+];
 
 export type ArchitectTool =
   | 'explore'
