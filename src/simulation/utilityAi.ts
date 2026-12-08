@@ -222,33 +222,34 @@ export function scoreCitizenIntentions(
   const safetyUrgency = ((100 - safety) * (100 - safety)) / 62;
   const socialUrgency = ((100 - social) * (100 - social)) / 115;
 
+  // Work-first village: gatherers, builders, hunters & fishers all pull hard toward their trade by day
   scores[IntentionId.Trabajar] =
-    (role === RoleId.Recolector || role === RoleId.Comerciante || role === RoleId.Alcalde ? 40 : 16) +
+    (role === RoleId.Recolector || role === RoleId.Comerciante || role === RoleId.Alcalde ? 60 : 32) +
     (isChild ? 18 : 0) +
-    (diligent - 50) * 0.32 +
-    (isNight ? -22 : 10) +
+    (diligent - 50) * 0.36 +
+    (isNight ? -22 : 14) +
     (hunger < 55 ? hungerUrgency * 0.45 : 0);
 
   scores[IntentionId.Pescar] =
-    (role === RoleId.Pescador ? 46 : 10) +
+    (role === RoleId.Pescador ? 60 : 12) +
     (mayorPlan === TownPlanId.Pesca ? 28 : 0) +
     (hunger < 52 ? hungerUrgency * 0.55 : 0) +
-    (isNight ? -26 : 8);
+    (isNight ? -26 : 10);
 
   scores[IntentionId.Cazar] =
     (isChild ? -50 : 0) +
-    (role === RoleId.Cazador ? 46 : weapon === WeaponId.Bow ? 22 : 6) +
+    (role === RoleId.Cazador ? 58 : weapon === WeaponId.Bow ? 24 : 6) +
     (brave - 50) * 0.25 +
     (hunger < 48 ? hungerUrgency * 0.45 : 0) +
-    (isNight ? -24 : 8);
+    (isNight ? -24 : 10);
 
   scores[IntentionId.Construir] =
     (isChild ? -40 : 0) +
-    (hasIncompleteSite ? 38 : -18) +
-    (role === RoleId.Constructor ? 44 : 10) +
+    (hasIncompleteSite ? 50 : -14) +
+    (role === RoleId.Constructor ? 58 : 14) +
     (mayorPlan === TownPlanId.Construccion || mayorPlan === TownPlanId.Cercar ? 26 : 0) +
-    (diligent - 50) * 0.28 +
-    (isNight ? -28 : 8);
+    (diligent - 50) * 0.30 +
+    (isNight ? -28 : 10);
 
   scores[IntentionId.Patrullar] =
     (isChild ? -60 : 0) +
@@ -260,7 +261,7 @@ export function scoreCitizenIntentions(
   scores[IntentionId.Descansar] = fatigueUrgency + (isChild && isNight ? 28 : 0);
 
   scores[IntentionId.Charlar] =
-    15 + socialUrgency + (sociable - 50) * 0.35 + (mayorPlan === TownPlanId.Fiesta ? 16 : 0) + (isNight ? -10 : 5);
+    8 + socialUrgency + (sociable - 50) * 0.3 + (mayorPlan === TownPlanId.Fiesta ? 16 : 0) + (isNight ? -10 : 2);
 
   scores[IntentionId.Cortejar] =
     hasCourtshipPartner && !isChild && !isNight
@@ -271,8 +272,8 @@ export function scoreCitizenIntentions(
     hasHungryNeighbor ? 46 + (sociable - 50) * 0.2 + (role === RoleId.Alcalde || isChosen ? 18 : 0) : -30;
 
   scores[IntentionId.Pasear] = Math.max(
-    18,
-    22 + (brave - 50) * 0.18 + (role === RoleId.Alcalde || isChosen ? 15 : 0) + (isNight ? -4 : 7),
+    9,
+    12 + (brave - 50) * 0.15 + (role === RoleId.Alcalde || isChosen ? 12 : 0) + (isNight ? -4 : 3),
   );
 
   scores[IntentionId.Pelear] = hasNearbyThreat
@@ -295,7 +296,7 @@ export function scoreCitizenIntentions(
   // Organic human unpredictability: wider personal whim variance so citizens don't act like clockwork robots
   let bestIntent = IntentionId.Pasear;
   let bestScore = -9999;
-  const whimSpread = criticalSurvival ? 4.0 : 14.5;
+  const whimSpread = criticalSurvival ? 4.0 : 9.0;
   for (let i = 0; i < 12; i++) {
     const eps = nextCitizenRand(ecs, c) * whimSpread;
     const sc = (scores[i] ?? -999) + eps;
@@ -348,10 +349,11 @@ export function stepCitizensSimulation(
   const isNight = dayTime < 0.22 || dayTime > 0.80;
   const isWinter = season === 3;
   const incompleteSite = findIncompleteBuilding(ecs);
-  const marketPos = findBuildingByKind(ecs, BuildingKind.MarketStall, 3.5, 1.5);
-  const granaryPos = findBuildingByKind(ecs, BuildingKind.Granary, -3.5, -2.5);
-  const lumberPos = findBuildingByKind(ecs, BuildingKind.LumberYard, -3.5, 3.5);
-  const shrinePos = findBuildingByKind(ecs, BuildingKind.Shrine, -1.5, -5.0);
+  const hallPos = findBuildingByKind(ecs, BuildingKind.TownHall, 0, 0);
+  const marketPos = findBuildingByKind(ecs, BuildingKind.MarketStall, hallPos.x + 3.5, hallPos.y + 1.5);
+  const granaryPos = findBuildingByKind(ecs, BuildingKind.Granary, hallPos.x - 3.5, hallPos.y - 2.5);
+  const lumberPos = findBuildingByKind(ecs, BuildingKind.LumberYard, hallPos.x - 3.5, hallPos.y + 3.5);
+  const shrinePos = findBuildingByKind(ecs, BuildingKind.Shrine, hallPos.x - 1.5, hallPos.y - 5.0);
 
   for (let c = 0; c < ecs.citizenCount; c++) {
     if ((ecs.citizenActive[c] ?? 0) === 0) continue;

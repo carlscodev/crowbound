@@ -331,7 +331,7 @@ export function stepOrganicPopulationGrowth(
   settlementY: number,
   audioEvents: AudioCue[],
 ): void {
-  if (tick % 460 !== 230) return;
+  if (tick % 200 !== 100) return;
 
   let activePop = 0;
   let childCount = 0;
@@ -341,10 +341,10 @@ export function stepOrganicPopulationGrowth(
       if ((ecs.citizenSexAge[c] ?? 0) === SexAge.Child) childCount++;
     }
   }
-  if (activePop >= Math.min(36, MAX_CITIZENS - 2)) return;
+  if (activePop >= Math.min(64, MAX_CITIZENS - 2)) return;
 
   // Compute village housing capacity & prestige
-  let housingCap = 2; // Founding campfire tents hold starter founders
+  let housingCap = 10; // Open pioneer camp comfortably shelters the first wave of settlers under canvas & lean-tos
   let freeHouseId = -1;
   let hasTavern = false;
   let hasMarket = false;
@@ -375,7 +375,7 @@ export function stepOrganicPopulationGrowth(
     ledger.getBalance('TOWN_TREASURY', ResourceId.Pescado) +
     ledger.getBalance('MARKET_STALL', ResourceId.Comida);
 
-  if (totalFood < 10) return;
+  if (totalFood < 8) return;
 
   // Assign homeless pioneers into newly built homes immediately!
   if (freeHouseId >= 0) {
@@ -391,7 +391,7 @@ export function stepOrganicPopulationGrowth(
   if (activePop >= housingCap) return;
 
   // Path 1: Birth of a child from one of the bonded couples!
-  if (freeHouseId >= 0 && childCount < Math.max(2, Math.floor(activePop * 0.25)) && rng.next() < 0.45) {
+  if (freeHouseId >= 0 && childCount < Math.max(2, Math.floor(activePop * 0.25)) && rng.next() < 0.55) {
     const childName = CHILD_NAMES[(activePop + tick) % CHILD_NAMES.length] ?? 'Alba';
     const surname = SURNAMES[(freeHouseId + activePop) % SURNAMES.length] ?? 'del Valle';
     const hx = ecs.bldX[freeHouseId] ?? settlementX;
@@ -421,10 +421,78 @@ export function stepOrganicPopulationGrowth(
     return;
   }
 
-  // Path 2: Frontier settlers arrive attracted by houses, Tavern, or Market!
-  const arriveChance = hasTavern ? 0.85 : hasMarket ? 0.65 : 0.45;
+  // Path 2: Frontier settlers arrive in small groups attracted by the camp, houses, Tavern, or Market!
+  const arriveChance = hasTavern ? 0.97 : hasMarket ? 0.9 : 0.8;
   if (rng.next() > arriveChance) return;
 
+  const groupSize = activePop < 14 ? 2 : 1;
+  for (let g = 0; g < groupSize && activePop + g < Math.min(64, MAX_CITIZENS - 2); g++) {
+    spawnArrivingSettler(ecs, chunks, ledger, rng, tick, day, settlementX, settlementY, freeHouseId, activePop + g, audioEvents);
+  }
+}
+
+/**
+ * Lets the player summon a fresh working couple (+2 active adult pioneers) into the village
+ * anytime using a closed-loop provision transfer (6 Comida + 8 Monedas).
+ */
+export function summonSettlerCouple(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  ledger: ResourceLedger,
+  rng: SeededRng,
+  tick: number,
+  day: number,
+  settlementX: number,
+  settlementY: number,
+  audioEvents: AudioCue[],
+): boolean {
+  let activePop = 0;
+  for (let c = 0; c < ecs.citizenCount; c++) {
+    if ((ecs.citizenActive[c] ?? 0) === 1) activePop++;
+  }
+  if (activePop >= Math.min(64, MAX_CITIZENS - 2)) return false;
+
+  const foodAvail = ledger.getBalance('TOWN_TREASURY', ResourceId.Comida);
+  const coinAvail = ledger.getBalance('TOWN_TREASURY', ResourceId.Monedas);
+  if (foodAvail < 6 || coinAvail < 8) return false;
+
+  ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', ResourceId.Comida, 6, tick, 'Provisiones para nuevos colonos');
+  ledger.transfer('TOWN_TREASURY', 'WORLD_SINK', ResourceId.Monedas, 8, tick, 'Llamado de colonos');
+
+  let freeHouseId = -1;
+  for (let b = 0; b < ecs.buildingCount; b++) {
+    if ((ecs.bldActive[b] ?? 0) === 1 && (ecs.bldKind[b] ?? 0) === BuildingKind.House && (ecs.bldStage[b] ?? 0) >= 3) {
+      const cap = (ecs.bldLevel[b] ?? 1) >= 4 ? 6 : (ecs.bldLevel[b] ?? 1) === 3 ? 4 : 3;
+      if ((ecs.bldOccupants[b] ?? 0) < cap) {
+        freeHouseId = b;
+        break;
+      }
+    }
+  }
+
+  const c1 = spawnArrivingSettler(ecs, chunks, ledger, rng, tick, day, settlementX, settlementY, freeHouseId, activePop, audioEvents);
+  const c2 = spawnArrivingSettler(ecs, chunks, ledger, rng, tick, day, settlementX, settlementY, freeHouseId, activePop + 1, audioEvents);
+  if (c1 >= 0 && c2 >= 0) {
+    ecs.citizenSpouseId[c1] = c2;
+    ecs.citizenSpouseId[c2] = c1;
+    ecs.adjustAffinity(c1, c2, 76);
+  }
+  return c1 >= 0 || c2 >= 0;
+}
+
+function spawnArrivingSettler(
+  ecs: EcsWorld,
+  chunks: ChunkManager,
+  ledger: ResourceLedger,
+  rng: SeededRng,
+  tick: number,
+  day: number,
+  settlementX: number,
+  settlementY: number,
+  freeHouseId: number,
+  activePop: number,
+  audioEvents: AudioCue[],
+): number {
   const angle = rng.range(0, Math.PI * 2);
   let sx = settlementX + Math.cos(angle) * 14;
   let sy = settlementY + Math.sin(angle) * 14;
@@ -480,4 +548,5 @@ export function stepOrganicPopulationGrowth(
     audioEvents.push({ kind: 'bell', intensity: 0.55 });
     ecs.addChronicle(tick, day, `${firstName} ${surname} llega al valle para unirse a la aldea.`, 'positive');
   }
+  return cid;
 }

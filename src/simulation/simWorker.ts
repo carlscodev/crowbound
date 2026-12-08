@@ -132,6 +132,12 @@ self.onmessage = (ev: MessageEvent<WorkerInMessage>): void => {
         sendSnapshot();
         break;
       }
+      case 'summonSettlers': {
+        if (!engine) break;
+        engine.summonSettlers();
+        sendSnapshot();
+        break;
+      }
       case 'placeBuilding': {
         if (!engine) break;
         engine.placeBuilding(msg.kind, msg.worldX, msg.worldY, msg.level ?? 1);

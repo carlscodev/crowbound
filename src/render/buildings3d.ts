@@ -1051,9 +1051,10 @@ export class WorldArchitecture3D {
       return m;
     };
 
-    this.oakMesh = makeTreeInst(buildOakTree(), isMobile ? 120 : 180);
-    this.pineMesh = makeTreeInst(buildPineTree(), isMobile ? 110 : 160);
-    this.birchMesh = makeTreeInst(buildBirchTree(), isMobile ? 90 : 120);
+    // Scenic breathable forest caps (zero dense clutter when zoomed in + faster GPU shadows!)
+    this.oakMesh = makeTreeInst(buildOakTree(), isMobile ? 36 : 52);
+    this.pineMesh = makeTreeInst(buildPineTree(), isMobile ? 30 : 44);
+    this.birchMesh = makeTreeInst(buildBirchTree(), isMobile ? 24 : 34);
   }
 
   updateBuildings(
@@ -1313,13 +1314,15 @@ export class WorldArchitecture3D {
     for (const b of snapshot.buildings) {
       const bx = Math.round(b.x);
       const bz = Math.round(b.y);
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
           bldCells.add(((bx + dx + 1024) << 12) | (bz + dz + 1024));
         }
       }
     }
 
+    // Enforce breathable 2-tile scenic spacing so trees form natural groves instead of cluttered walls!
+    const treeGroves = new Set<number>();
     const staticBatch: Array<{ geom: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
     let oakC = 0;
     let pineC = 0;
@@ -1358,6 +1361,10 @@ export class WorldArchitecture3D {
             const rotY = v * 1.57 + ((wx * 13 + wz * 29) & 7) * 0.35;
 
             if (kind === PropKind.OakTree || kind === PropKind.PineTree || kind === PropKind.BirchTree) {
+              const groveKey = ((Math.floor(wx / 2) + 1024) << 12) | (Math.floor(wz / 2) + 1024);
+              if (treeGroves.has(groveKey)) continue;
+              treeGroves.add(groveKey);
+
               DUMMY.position.set(px, py - 0.04, pz);
               DUMMY.rotation.set(0, rotY, 0);
               DUMMY.scale.setScalar(0.88 + v * 0.11);

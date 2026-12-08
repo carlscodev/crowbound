@@ -386,6 +386,7 @@ export type WorkerInMessage =
   | { type: 'spawnWaterSplash'; worldX: number; worldY: number; strength: number }
   | { type: 'guidePioneers'; worldX: number; worldY: number }
   | { type: 'foundVillage'; worldX?: number; worldY?: number }
+  | { type: 'summonSettlers' }
   | { type: 'placeBuilding'; kind: BuildingKind; worldX: number; worldY: number; level?: number }
   | { type: 'moveBuilding'; buildingId: number; worldX: number; worldY: number }
   | { type: 'upgradeBuilding'; buildingId: number }

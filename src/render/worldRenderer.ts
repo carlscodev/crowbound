@@ -337,17 +337,19 @@ export class WorldRenderer {
       const proj = camera.projectWorldToScreen(sp.x, gy + 1.38, sp.y, this.screenWidth, this.screenHeight);
       if (
         proj.inFront &&
-        proj.sx > -120 &&
-        proj.sx < this.screenWidth + 120 &&
-        proj.sy > 48 &&
-        proj.sy < this.screenHeight - 48
+        proj.sx > 16 &&
+        proj.sx < this.screenWidth - 16 &&
+        proj.sy > 58 &&
+        proj.sy < this.screenHeight - 54
       ) {
         if (sp.text !== this.lastBalloonText) {
           this.lastBalloonText = sp.text;
           this.balloonEl.textContent = sp.text;
         }
+        const safeMargin = Math.min(124, Math.floor(this.screenWidth * 0.36));
+        const clampedSx = Math.max(safeMargin, Math.min(this.screenWidth - safeMargin, proj.sx));
         this.balloonEl.hidden = false;
-        this.balloonEl.style.transform = `translate3d(${Math.round(proj.sx)}px, ${Math.round(proj.sy)}px, 0) translate(-50%, -100%)`;
+        this.balloonEl.style.transform = `translate3d(${Math.round(clampedSx)}px, ${Math.round(proj.sy)}px, 0) translate(-50%, -100%)`;
       } else {
         this.balloonEl.hidden = true;
       }

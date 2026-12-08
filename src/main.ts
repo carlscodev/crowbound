@@ -52,6 +52,7 @@ declare global {
       sculptTerrain: (mode: SculptMode, wx: number, wy: number, radius?: number) => void;
       foundVillage: (wx?: number, wy?: number) => void;
       guidePioneers: (wx: number, wy: number) => void;
+      summonSettlers: () => void;
       cycleWeather: () => void;
       toggleBuildDock: () => void;
     };
@@ -329,6 +330,9 @@ async function boot(): Promise<void> {
     onSelectWallLevel: () => {},
     onCycleWeather: () => {
       postWorker({ type: 'cycleWeather' });
+    },
+    onSummonSettlers: () => {
+      postWorker({ type: 'summonSettlers' });
     },
     onFoundHere: () => {
       postWorker({ type: 'foundVillage' });
@@ -621,6 +625,9 @@ async function boot(): Promise<void> {
     },
     guidePioneers: (wx, wy) => {
       postWorker({ type: 'guidePioneers', worldX: wx, worldY: wy });
+    },
+    summonSettlers: () => {
+      postWorker({ type: 'summonSettlers' });
     },
     cycleWeather: () => {
       postWorker({ type: 'cycleWeather' });

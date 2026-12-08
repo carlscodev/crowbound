@@ -102,6 +102,7 @@ import {
   stepFunctionalBuildings,
   stepOrganicPopulationGrowth,
   stepPioneerExpedition,
+  summonSettlerCouple,
 } from './kingdomSystems.ts';
 import {
   castChosenPower,
@@ -877,6 +878,21 @@ export class SimEngine {
 
   launchMineExpedition(): boolean {
     return launchGroupMineExpedition(this.ecs, this.tick, this.getDay(), this.pendingAudio);
+  }
+
+  summonSettlers(): boolean {
+    if (!this.founded) return false;
+    return summonSettlerCouple(
+      this.ecs,
+      this.chunks,
+      this.ledger,
+      this.worldRng,
+      this.tick,
+      this.getDay(),
+      this.settlementX,
+      this.settlementY,
+      this.pendingAudio,
+    );
   }
 
   triggerRaid(): number {

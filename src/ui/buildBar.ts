@@ -10,6 +10,7 @@ export interface BuildBarCallbacks {
   onSelectTool: (tool: ArchitectTool) => void;
   onSelectWallLevel: (level: number) => void;
   onCycleWeather: () => void;
+  onSummonSettlers: () => void;
   onFoundHere: () => void;
   onClose: () => void;
 }
@@ -133,6 +134,7 @@ export class BuildBar {
       <div class="build-dock-top">
         <div class="build-cat-row">${catsHtml}</div>
         <div class="build-top-actions">
+          <button type="button" class="build-mini-btn" data-act="summon" title="Llamar 2 colonos trabajadores (6 Comida, 8 Mo)">+2 Colonos</button>
           <button type="button" class="build-mini-btn" data-act="weather" title="Alternar clima">Clima</button>
           <button type="button" class="build-mini-btn" data-act="close" aria-label="Cerrar arquitectura">Cerrar</button>
         </div>
@@ -159,6 +161,8 @@ export class BuildBar {
         this.callbacks.onClose();
       } else if (target.dataset.act === 'weather') {
         this.callbacks.onCycleWeather();
+      } else if (target.dataset.act === 'summon') {
+        this.callbacks.onSummonSettlers();
       } else if (target.dataset.cat) {
         this.setCategory(target.dataset.cat as BuildCategory);
       } else if (target.dataset.tool) {

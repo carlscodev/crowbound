@@ -129,7 +129,7 @@ export function generateChunk(seed: number, cx: number, cy: number, currentTick 
           props[idx] = PropKind.RockOutcrop;
           propCharges[idx] = 5;
           propMaxCharges[idx] = 5;
-        } else if (rand01 < 0.27) {
+        } else if (rand01 < 0.14) {
           props[idx] = PropKind.PineTree;
           propCharges[idx] = 4;
           propMaxCharges[idx] = 4;
@@ -137,8 +137,9 @@ export function generateChunk(seed: number, cx: number, cy: number, currentTick 
         continue;
       }
 
+      // Sparse, premium "clearing" woodland: ~70% fewer trees so the valley breathes and workers have room!
       const canopyChance =
-        tKind === TileKind.ForestFloor ? 0.36 : tKind === TileKind.Meadow ? 0.07 : 0.12;
+        tKind === TileKind.ForestFloor ? 0.105 : tKind === TileKind.Meadow ? 0.014 : 0.026;
       const microCluster = valueNoise2D(seed ^ 0x6123, wx * 0.24, wy * 0.24);
 
       if (rand01 < canopyChance * (0.65 + microCluster * 0.7)) {

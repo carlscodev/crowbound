@@ -3,8 +3,10 @@ import {
   BuildingKind,
   ChosenPowerId,
   HeldItemKind,
+  IntentionId,
   MAX_CHOSEN,
   PetSpecies,
+  PropKind,
   ReligionId,
   ResourceId,
 } from '../src/core/constants.ts';
@@ -316,5 +318,45 @@ describe('Phase 2-4 Expansion: Pioneer Zero-Start, Hybrid IK, Religions, Chosen 
     expect(ik.jointZ).toBeGreaterThan(ik.endZ * 0.5); // Human knee bends forward (+Z)
     solveTwoBoneIkSagittal(0.22, -0.04, 0.165, 0.165, -1, ik);
     expect(ik.jointY).toBeLessThan(ik.endY); // Human elbow bends downward/backward (-1)
+  }, 15_000);
+
+  it('keeps scenic sparse tree density and grows a bustling simultaneous workforce conserving the ledger', () => {
+    const sim = new SimEngine(149207);
+    let totalTrees = 0;
+    for (let cy = -1; cy <= 1; cy++) {
+      for (let cx = -1; cx <= 1; cx++) {
+        const ch = sim.chunks.getChunk(cx, cy, 0);
+        for (let i = 0; i < ch.props.length; i++) {
+          const p = ch.props[i] as PropKind;
+          if (p === PropKind.OakTree || p === PropKind.PineTree || p === PropKind.BirchTree) {
+            totalTrees++;
+          }
+        }
+      }
+    }
+    expect(totalTrees).toBeGreaterThanOrEqual(8);
+    expect(totalTrees / 9).toBeLessThanOrEqual(22);
+
+    expect(sim.foundVillage(0, 0).ok).toBe(true);
+    expect(sim.summonSettlers()).toBe(true);
+    expect(sim.summonSettlers()).toBe(true);
+    expect(sim.summonSettlers()).toBe(true);
+
+    for (let i = 0; i < 650; i++) sim.step();
+    const snap = sim.buildSnapshot();
+    expect(snap.population).toBeGreaterThanOrEqual(12);
+
+    const activeWorkers = snap.citizens.filter(
+      (c) =>
+        c.intention === IntentionId.Trabajar ||
+        c.intention === IntentionId.Construir ||
+        c.intention === IntentionId.Cazar ||
+        c.intention === IntentionId.Pescar ||
+        c.intention === IntentionId.Patrullar,
+    ).length;
+    expect(activeWorkers).toBeGreaterThanOrEqual(6);
+
+    const check = sim.ledger.verifyConservationInvariant();
+    expect(check.ok, check.mismatches.join('; ')).toBe(true);
   }, 15_000);
 });

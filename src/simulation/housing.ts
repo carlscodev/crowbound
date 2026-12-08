@@ -115,7 +115,7 @@ export function tryStartCitizenHouse(
       activeSites++;
     }
   }
-  if (activeSites >= 2) return -1;
+  if (activeSites >= 4) return -1;
 
   // Step 1: Decide inside palisade vs untamed frontier based on role, traits, taxes, and family
   const role = (ecs.citizenRole[citizenIdx] ?? 0) as RoleId;
