@@ -4,11 +4,12 @@ import {
   EMOTIONS,
   HELD_ITEM_LABELS,
   INTENTION_LABELS,
+  LIFE_GOAL_LABELS,
+  LifeGoal,
   RELIGIONS,
-  ROLES,
-  WeatherKind,
 } from '../core/constants.ts';
 import type { CitizenSnapshot, WorldSnapshot } from '../core/types.ts';
+import { composeMindConversation } from './dialogueComposer.ts';
 
 export interface PrivateCitizenMind {
   citizenId: number;
@@ -107,6 +108,8 @@ export class IndividualMindStore {
     } else {
       out.push(`Ahora mismo: ${INTENTION_LABELS[citizen.intention]} (${HELD_ITEM_LABELS[citizen.heldItem]})`);
     }
+    const goal = (citizen.goal ?? LifeGoal.None) as LifeGoal;
+    if (goal !== LifeGoal.None) out.push(`Meta personal: ${LIFE_GOAL_LABELS[goal]}`);
     out.push(`Ahorros personales: ${citizen.coin} CV; ánimo: ${EMOTIONS[citizen.emotion]}; fe: ${RELIGIONS[citizen.religion]}`);
     for (const f of mind.facts.slice(0, 3)) out.push(`Vivencia propia: ${f}`);
     for (const r of mind.heardRumors.slice(0, 2)) out.push(r);
@@ -165,6 +168,8 @@ export class IndividualMindStore {
 
   /**
    * Individualized contextual 2-turn dialogue fallback (never Hive-Minded, reflects each citizen's unique personality, wealth & private memory!).
+   * Delegates to the generative local engine: goals, morale, weather, bonds and
+   * private facts all shape the exchange. No network, no shared hive mind.
    */
   synthesizeLocalConversation(
     a: CitizenSnapshot,
@@ -173,50 +178,48 @@ export class IndividualMindStore {
   ): { lineA: string; lineB: string } {
     const mindA = this.getMind(a.id);
     const mindB = this.getMind(b.id);
-    const nameA = a.name.split(' ')[0] ?? a.name;
-    const nameB = b.name.split(' ')[0] ?? b.name;
-    const idx = (this.usedLineCounter++ + a.id * 7 + b.id * 13 + snapshot.tick) >>> 0;
-
-    const traitA = (a.traits[0] ?? 50) > 68 ? 'valiente' : (a.traits[1] ?? 50) > 68 ? 'trabajador' : (a.traits[3] ?? 50) > 68 ? 'ahorrador' : 'curioso';
-    const traitB = (b.traits[2] ?? 50) > 68 ? 'alegre' : (b.traits[3] ?? 50) > 68 ? 'prudente' : 'inquieto';
-
-    let lineA: string;
-    if (snapshot.isHoliday) {
-      const holidayA = [
-        `${nameB}, alcemos una copa de vino por ${snapshot.holidayName}.`,
-        `Qué gusto ver a todos sentados y alegres en ${snapshot.holidayName}, ${nameB}.`,
-        `${nameB}, hoy dejo las herramientas y brindo contigo en la plaza.`,
-      ];
-      lineA = holidayA[idx % holidayA.length]!;
-    } else if (mindA.facts[0] && idx % 2 === 0) {
-      lineA = `${nameB}, te cuento algo mío: ${mindA.facts[0].toLowerCase()}.`;
-    } else if (snapshot.powerGridOnline && (snapshot.dayTime > 0.68 || snapshot.dayTime < 0.25)) {
-      lineA = `${nameB}, con la planta eléctrica funcionando esta noche se ve todo clarísimo.`;
-    } else if (snapshot.weather === WeatherKind.Rain || snapshot.weather === WeatherKind.Storm) {
-      lineA = `Menuda lluvia cae hoy, ${nameB}; al menos riega las siembras solita.`;
-    } else if (traitA === 'ahorrador') {
-      lineA = `Ya reuní ${a.coin} CV, ${nameB}; la Corona cotiza a ${snapshot.currencyValue.toFixed(2)}.`;
-    } else if (traitA === 'valiente') {
-      lineA = `${nameB}, como ${ROLES[a.role].toLowerCase()} vigilo bien el río y las murallas.`;
-    } else {
-      lineA = `Hola ${nameB}, ando ${INTENTION_LABELS[a.intention].toLowerCase()} y llevo ${HELD_ITEM_LABELS[a.heldItem].toLowerCase()}.`;
-    }
-
-    let lineB: string;
-    if (mindB.facts[0] && idx % 3 === 1) {
-      lineB = `No lo sabía, ${nameA}. Por mi parte, ${mindB.facts[0].toLowerCase()}.`;
-    } else if (a.spouseId === b.id) {
-      lineB = `Me alegra verte con ánimo, ${nameA}; luego descansamos juntos en casa.`;
-    } else if (snapshot.isHoliday) {
-      lineB = `¡Salud, ${nameA}! Con este vino y buena compañía no hace falta más.`;
-    } else if (traitB === 'prudente') {
-      lineB = `Bien hecho, ${nameA}; con ${b.coin} CV yo también pienso ampliar mi casa pronto.`;
-    } else if (traitB === 'alegre') {
-      lineB = `¡Qué buena noticia, ${nameA}! Luego te alcanzo en los bancos de la taberna.`;
-    } else {
-      lineB = `Entendido, ${nameA}; como ${ROLES[b.role].toLowerCase()} seguiré con mi faena por el valle.`;
-    }
-
-    return { lineA, lineB };
+    const salt = this.usedLineCounter++;
+    return composeMindConversation(
+      {
+        id: a.id,
+        name: a.name,
+        role: a.role,
+        emotion: a.emotion,
+        intention: a.intention,
+        goal: a.goal,
+        morale: a.morale,
+        coin: a.coin,
+        hasHome: a.homeId >= 0,
+        spouseId: a.spouseId,
+        traits: a.traits,
+        memories: a.recentMemories,
+      },
+      {
+        id: b.id,
+        name: b.name,
+        role: b.role,
+        emotion: b.emotion,
+        intention: b.intention,
+        goal: b.goal,
+        morale: b.morale,
+        coin: b.coin,
+        hasHome: b.homeId >= 0,
+        spouseId: b.spouseId,
+        traits: b.traits,
+        memories: b.recentMemories,
+      },
+      {
+        tick: snapshot.tick,
+        weather: snapshot.weather,
+        isHoliday: snapshot.isHoliday,
+        holidayName: snapshot.holidayName,
+        dayTime: snapshot.dayTime,
+        mayorPlan: snapshot.mayorPlan,
+        affinity: a.spouseId === b.id ? 60 : 0,
+        privateFactA: mindA.facts[0],
+        privateFactB: mindB.facts[0],
+        salt,
+      },
+    );
   }
 }

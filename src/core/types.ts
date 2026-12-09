@@ -83,6 +83,9 @@ export interface CitizenSnapshot {
   imprisoned: boolean;
   skinGene: number;
   bodyBuild: BodyBuild;
+  /** Local life goal (LifeGoal enum) and slow morale, for dialogue/UI flavour. */
+  goal: number;
+  morale: number;
   recentMemories: MemorySummary[];
 }
 

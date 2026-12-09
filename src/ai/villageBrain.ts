@@ -23,10 +23,12 @@ export interface LiveAiConversationPayload {
 }
 
 /**
- * Hybrid Decentralized AI Orchestrator:
+ * Local-first Decentralized AI Orchestrator:
  * - Maintains private subjective knowledge per citizen (IndividualMindStore — NO shared hive mind!)
- * - Drives live 2-citizen back-and-forth AI conversations via real LLM (/api/llm) with instant rich local fallback
- * - Periodically enriches citizen intentions asynchronously without blocking the simulation.
+ * - Drives live 2-citizen back-and-forth conversations entirely on the local
+ *   generative engine: goal, morale, weather, bonds and private facts.
+ * - Publishes local village directives. The online LLM is kept ONLY for the
+ *   player's own chat panel; villagers never wait on a network to think or talk.
  */
 export class VillageBrain {
   readonly llm: LlmBrain;
@@ -75,6 +77,16 @@ export class VillageBrain {
           c.emotion,
           snapshot.tick + c.id * 17,
           c.recentMemories[0],
+          {
+            goal: c.goal,
+            morale: c.morale,
+            weather: snapshot.weather,
+            dayTime: snapshot.dayTime,
+            isHoliday: snapshot.isHoliday,
+            mayorPlan: snapshot.mayorPlan,
+            tick: snapshot.tick,
+            salt: 3,
+          },
         );
         aldeanos.push({
           id: c.id,
@@ -97,47 +109,18 @@ export class VillageBrain {
   ): void {
     this.minds.observeOwnExperience(snapshot);
 
-    // 1. Live 2-citizen decentralized AI conversation whenever two distinct villagers meet!
+    // 1. Live 2-citizen conversation whenever two distinct villagers meet.
+    //    Always local: deterministic, instant, and independent of the network.
     if (
       onConversation &&
       snapshot.founded &&
       !snapshot.activeConversation &&
-      nowMs - this.lastConvoMs >= 8500 &&
-      !this.llm.isInFlight()
+      nowMs - this.lastConvoMs >= 8500
     ) {
       const pair = this.minds.pickConversingPair(snapshot);
       if (pair) {
         this.lastConvoMs = nowMs;
-        const ctxA = this.minds.getPrivateContextLines(pair.a);
-        const ctxB = this.minds.getPrivateContextLines(pair.b);
         const factShared = this.minds.shareKnowledgeBetween(pair.a, pair.b);
-
-        if (this.llm.isRemoteReady()) {
-          void this.llm.converseBetweenCitizens(pair.a, pair.b, ctxA, ctxB, snapshot).then((remote) => {
-            if (remote) {
-              onConversation({
-                speakerAId: pair.a.id,
-                speakerBId: pair.b.id,
-                lineA: remote.lineA,
-                lineB: remote.lineB,
-                source: 'remote',
-                factShared,
-              });
-            } else {
-              const local = this.minds.synthesizeLocalConversation(pair.a, pair.b, snapshot);
-              onConversation({
-                speakerAId: pair.a.id,
-                speakerBId: pair.b.id,
-                lineA: local.lineA,
-                lineB: local.lineB,
-                source: 'local',
-                factShared,
-              });
-            }
-          });
-          return;
-        }
-
         const local = this.minds.synthesizeLocalConversation(pair.a, pair.b, snapshot);
         onConversation({
           speakerAId: pair.a.id,
@@ -151,22 +134,9 @@ export class VillageBrain {
       }
     }
 
-    // 2. Periodic village intention enrichment
+    // 2. Periodic local village intention enrichment.
     if (nowMs - this.lastCycleMs < LLM_INTERVAL_MS) return;
-    if (this.llm.isInFlight()) return;
     this.lastCycleMs = nowMs;
-
-    if (!this.llm.isRemoteReady()) {
-      onDirectives(this.localPlan(snapshot));
-      return;
-    }
-
-    void this.llm.requestVillagePlan(snapshot, nowMs).then((remote) => {
-      if (remote) {
-        onDirectives(remote);
-      } else {
-        onDirectives(this.localPlan(snapshot));
-      }
-    });
+    onDirectives(this.localPlan(snapshot));
   }
 }

@@ -234,6 +234,19 @@ export class MemoryStore {
     return result;
   }
 
+  getLatestCitizenMemory(citizenIdx: number): { kind: MemoryKind; tick: number } | null {
+    if (citizenIdx < 0 || citizenIdx >= MAX_CITIZENS) return null;
+    const cnt = this.citizenCount[citizenIdx] ?? 0;
+    if (cnt === 0) return null;
+    const head = this.citizenHead[citizenIdx] ?? 0;
+    const ringPos = (head - 1 + MEMORY_SLOTS) % MEMORY_SLOTS;
+    const slot = citizenIdx * MEMORY_SLOTS + ringPos;
+    return {
+      kind: (this.citizenKind[slot] ?? 0) as MemoryKind,
+      tick: this.citizenTick[slot] ?? 0,
+    };
+  }
+
   getLatestCitizenMemoryTick(citizenIdx: number): number {
     const cnt = this.citizenCount[citizenIdx] ?? 0;
     if (cnt === 0) return 0;

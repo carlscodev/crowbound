@@ -100,6 +100,13 @@ export interface SerializedCitizens {
   rngState: number[];
   speechTick: number[];
   affinity: number[];
+  /** Local brain state (see localBrain.ts). Optional so pre-brain saves still load. */
+  goal?: number[];
+  goalProgress?: number[];
+  goalSince?: number[];
+  morale?: number[];
+  streakIntent?: number[];
+  streakCount?: number[];
   memories: SerializedMemories;
 }
 
@@ -296,6 +303,17 @@ export class EcsWorld {
   readonly citizenExpeditionId = new Int8Array(MAX_CITIZENS);
   readonly citizenWhimTick = new Uint32Array(MAX_CITIZENS);
   readonly citizenMoodMomentum = new Float32Array(MAX_CITIZENS);
+
+  // Local cognitive layer: a long-lived life goal, its progress, slow morale and
+  // a short memory of what the citizen has been doing (boredom / routine).
+  /** LifeGoal enum value, 0 = unassigned. */
+  readonly mindGoal = new Uint8Array(MAX_CITIZENS);
+  readonly mindGoalProgress = new Uint8Array(MAX_CITIZENS);
+  readonly mindGoalSince = new Uint32Array(MAX_CITIZENS);
+  /** -100..100, moves slowly; feeds intention bias and dialogue tone. */
+  readonly mindMorale = new Int8Array(MAX_CITIZENS);
+  readonly mindStreakIntent = new Uint8Array(MAX_CITIZENS);
+  readonly mindStreakCount = new Uint8Array(MAX_CITIZENS);
 
   // 6 Physiological & Psychological Needs (0..100)
   readonly needHunger = new Float32Array(MAX_CITIZENS);
@@ -560,6 +578,12 @@ export class EcsWorld {
     this.citizenExpeditionId.fill(-1);
     this.citizenWhimTick.fill(0);
     this.citizenMoodMomentum.fill(0);
+    this.mindGoal.fill(0);
+    this.mindGoalProgress.fill(0);
+    this.mindGoalSince.fill(0);
+    this.mindMorale.fill(0);
+    this.mindStreakIntent.fill(0);
+    this.mindStreakCount.fill(0);
     this.affinity.fill(0);
     this.memories.clear();
 
@@ -698,6 +722,12 @@ export class EcsWorld {
     this.citizenExpeditionId[idx] = -1;
     this.citizenWhimTick[idx] = 0;
     this.citizenMoodMomentum[idx] = 0;
+    this.mindGoal[idx] = 0;
+    this.mindGoalProgress[idx] = 0;
+    this.mindGoalSince[idx] = 0;
+    this.mindMorale[idx] = 0;
+    this.mindStreakIntent[idx] = IntentionId.Pasear;
+    this.mindStreakCount[idx] = 0;
 
     this.needHunger[idx] = 80;
     this.needFatigue[idx] = 85;
@@ -1147,6 +1177,12 @@ export class EcsWorld {
       this.citizenIntention,
       this.citizenRngState,
       this.affinity,
+      this.mindGoal,
+      this.mindGoalProgress,
+      this.mindGoalSince,
+      this.mindMorale,
+      this.mindStreakIntent,
+      this.mindStreakCount,
       ...this.memories.getHashViews(),
       this.petActive,
       this.petX,
@@ -1258,6 +1294,12 @@ export class EcsWorld {
       rngState: Array.from(this.citizenRngState),
       speechTick: Array.from(this.citizenSpeechTick),
       affinity: Array.from(this.affinity),
+      goal: Array.from(this.mindGoal),
+      goalProgress: Array.from(this.mindGoalProgress),
+      goalSince: Array.from(this.mindGoalSince),
+      morale: Array.from(this.mindMorale),
+      streakIntent: Array.from(this.mindStreakIntent),
+      streakCount: Array.from(this.mindStreakCount),
       memories: this.memories.serialize(),
     };
   }
@@ -1335,6 +1377,18 @@ export class EcsWorld {
     this.citizenRngState.set(d.rngState);
     this.citizenSpeechTick.set(d.speechTick);
     this.affinity.set(d.affinity);
+    if (d.goal) this.mindGoal.set(d.goal);
+    else this.mindGoal.fill(0);
+    if (d.goalProgress) this.mindGoalProgress.set(d.goalProgress);
+    else this.mindGoalProgress.fill(0);
+    if (d.goalSince) this.mindGoalSince.set(d.goalSince);
+    else this.mindGoalSince.fill(0);
+    if (d.morale) this.mindMorale.set(d.morale);
+    else this.mindMorale.fill(0);
+    if (d.streakIntent) this.mindStreakIntent.set(d.streakIntent);
+    else this.mindStreakIntent.fill(IntentionId.Pasear);
+    if (d.streakCount) this.mindStreakCount.set(d.streakCount);
+    else this.mindStreakCount.fill(0);
     this.memories.deserialize(d.memories);
   }
 

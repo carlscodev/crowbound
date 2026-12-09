@@ -322,6 +322,31 @@ export const enum IntentionId {
   Celebrar = 11,
 }
 
+/** Long-lived personal arc assigned by the local brain. */
+export const enum LifeGoal {
+  None = 0,
+  Hogar = 1,
+  Fortuna = 2,
+  Amor = 3,
+  Oficio = 4,
+  Fe = 5,
+  Proteccion = 6,
+  Familia = 7,
+  Exploracion = 8,
+}
+
+export const LIFE_GOAL_LABELS: Record<LifeGoal, string> = {
+  [LifeGoal.None]: 'Sin rumbo fijo',
+  [LifeGoal.Hogar]: 'Levantar su propio hogar',
+  [LifeGoal.Fortuna]: 'Hacer fortuna en el valle',
+  [LifeGoal.Amor]: 'Encontrar pareja',
+  [LifeGoal.Oficio]: 'Dominar su oficio',
+  [LifeGoal.Fe]: 'Servir a su fe',
+  [LifeGoal.Proteccion]: 'Proteger la aldea',
+  [LifeGoal.Familia]: 'Cuidar de los suyos',
+  [LifeGoal.Exploracion]: 'Explorar la frontera',
+};
+
 export const enum TownPlanId {
   Construccion = 0,
   Pesca = 1,

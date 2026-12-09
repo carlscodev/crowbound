@@ -28,6 +28,7 @@ import type { SpatialGrid } from '../world/spatialGrid.ts';
 import type { EcsWorld } from './ecs.ts';
 import { findNearestActiveFire } from './fireSystem.ts';
 import { advanceBuildingConstruction, tryStartCitizenHouse } from './housing.ts';
+import { applyLocalBias } from './localBrain.ts';
 import { computeWallAwareWaypoint } from './navigation.ts';
 
 const TREE_PROPS: readonly PropKind[] = [PropKind.OakTree, PropKind.PineTree, PropKind.BirchTree];
@@ -472,6 +473,8 @@ export function scoreCitizenIntentions(
   hasHungryNeighbor: boolean,
   hasCourtshipPartner: boolean,
   tick: number,
+  friendNear = false,
+  rivalNear = false,
 ): IntentionId {
   const role = (ecs.citizenRole[c] ?? RoleId.Recolector) as RoleId;
   const isChild = (ecs.citizenSexAge[c] ?? 0) === SexAge.Child;
@@ -572,6 +575,9 @@ export function scoreCitizenIntentions(
   if (!criticalSurvival && llmIntent >= 0 && llmIntent < 12) {
     scores[llmIntent] = (scores[llmIntent] ?? 0) + 24;
   }
+
+  // Local mind: life goals, routine, boredom, morale, bonds and memories.
+  applyLocalBias(ecs, c, scores, tick, dayTime, mayorPlan, friendNear, rivalNear, hasIncompleteSite);
 
   // Organic human unpredictability: wider personal whim variance so citizens don't act like clockwork robots
   let bestIntent = IntentionId.Pasear;
@@ -987,6 +993,8 @@ export function stepCitizensSimulation(
       let hungryNeighbor = -1;
       let courtPartner = -1;
       let chatPartner = -1;
+      let friendNear = false;
+      let rivalNear = false;
       for (let i = 0; i < neighborScratch.length; i++) {
         const other = neighborScratch[i] ?? -1;
         if (other < 0 || other === c || (ecs.citizenActive[other] ?? 0) === 0) continue;
@@ -1000,6 +1008,9 @@ export function stepCitizensSimulation(
         ) {
           courtPartner = other;
         }
+        const bond = ecs.getAffinity(c, other);
+        if (bond >= 25) friendNear = true;
+        else if (bond <= -20) rivalNear = true;
         if (chatPartner < 0) chatPartner = other;
       }
 
@@ -1013,6 +1024,8 @@ export function stepCitizensSimulation(
         hungryNeighbor >= 0,
         courtPartner >= 0,
         tick,
+        friendNear,
+        rivalNear,
       );
       ecs.citizenIntention[c] = nextIntent;
       // Commit to this errand for 5.5 - 10.5 seconds so citizens visibly travel, work, carry & return!

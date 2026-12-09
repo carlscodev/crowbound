@@ -121,7 +121,6 @@ import { stepSmartFireAndLava } from './fireSystem.ts';
 import {
   _pickSpeaker,
   collectMunicipalTaxes,
-  evaluateMayorAutonomousPlan,
   rebalanceCitizenRoles,
   syncDiegeticStockpiles,
   type ActiveSpeakerState,
@@ -132,6 +131,7 @@ import {
   tryExpandKingdomWard,
   tryRepairOrAddPalisadeSegment,
 } from './housing.ts';
+import { evaluateVillagePlan, stepLocalBrain } from './localBrain.ts';
 import {
   stepFunctionalBuildings,
   stepOrganicPopulationGrowth,
@@ -711,6 +711,9 @@ export class SimEngine {
       stepWildlifeEcology(this.ecs, this.chunks, this.tick, 4.0, dayTime, this.worldRng);
       stepRivalTribes(this.ecs, this.chunks, this.ledger, this.tick, day, 4.0);
     } else {
+      if (this.tick % 40 === 0) {
+        stepLocalBrain(this.ecs, this.tick, this.weather, isHoliday);
+      }
       stepCitizensSimulation(
         this.ecs,
         this.chunks,
@@ -770,7 +773,21 @@ export class SimEngine {
         rebalanceCitizenRoles(this.ecs, this.ledger, this.tick, day);
       }
       if (this.tick % 600 === 0) {
-        this.mayorPlan = evaluateMayorAutonomousPlan(this.ecs, this.ledger, this.mayorPlan);
+        const foodTotal =
+          this.ledger.getBalance('TOWN_TREASURY', ResourceId.Comida) +
+          this.ledger.getBalance('TOWN_TREASURY', ResourceId.Pescado) +
+          this.ledger.getBalance('TOWN_TREASURY', ResourceId.Carne) +
+          this.ledger.getBalance('MARKET_STALL', ResourceId.Comida) +
+          this.ledger.getBalance('MARKET_STALL', ResourceId.Pescado) +
+          this.ledger.getBalance('MARKET_STALL', ResourceId.Carne);
+        this.mayorPlan = evaluateVillagePlan(
+          this.ecs,
+          foodTotal,
+          this.ledger.getBalance('TOWN_TREASURY', ResourceId.Madera),
+          this.ledger.getBalance('TOWN_TREASURY', ResourceId.Piedra),
+          this.religionState.faith,
+          this.mayorPlan,
+        );
         if (this.mayorPlan === TownPlanId.Cercar && this.ecs.buildingCount >= 8) {
           tryRepairOrAddPalisadeSegment(this.ecs, this.chunks, this.ledger, this.palisadeRadius, this.tick);
         }
@@ -844,6 +861,9 @@ export class SimEngine {
       this.cameraFocusY,
       this.resolveMemoryOtherName,
       this.pendingAudio,
+      this.weather,
+      dayTime,
+      isHoliday,
     );
 
     if (typeof performance !== 'undefined') {
@@ -1576,6 +1596,8 @@ export class SimEngine {
         swimming: (this.ecs.citizenSwimming[c] ?? 0) === 1,
         benchId: this.ecs.citizenBenchId[c] ?? -1,
         recentMemories: this.ecs.memories.getCitizenMemories(c, 5, this.resolveMemoryOtherName),
+        goal: this.ecs.mindGoal[c] ?? 0,
+        morale: this.ecs.mindMorale[c] ?? 0,
       });
     }
 

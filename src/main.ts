@@ -1266,20 +1266,15 @@ async function boot(): Promise<void> {
       const a = latestSnapshot.citizens[0]!;
       const b = latestSnapshot.citizens[1]!;
       villageBrain.minds.observeOwnExperience(latestSnapshot);
-      const ctxA = villageBrain.minds.getPrivateContextLines(a);
-      const ctxB = villageBrain.minds.getPrivateContextLines(b);
       const factShared = villageBrain.minds.shareKnowledgeBetween(a, b);
-      const remote = villageBrain.llm.isRemoteReady()
-        ? await villageBrain.llm.converseBetweenCitizens(a, b, ctxA, ctxB, latestSnapshot)
-        : null;
-      const lines = remote ?? villageBrain.minds.synthesizeLocalConversation(a, b, latestSnapshot);
+      const lines = villageBrain.minds.synthesizeLocalConversation(a, b, latestSnapshot);
       postWorker({
         type: 'applyAiConversation',
         speakerAId: a.id,
         speakerBId: b.id,
         lineA: lines.lineA,
         lineB: lines.lineB,
-        source: remote ? 'remote' : 'local',
+        source: 'local',
         factShared,
       });
       return true;

@@ -5,6 +5,8 @@ import {
   HELD_ITEM_LABELS,
   INTENTIONS,
   IntentionId,
+  LIFE_GOAL_LABELS,
+  LifeGoal,
   RELIGIONS,
   ROLES,
   ResourceId,
@@ -342,6 +344,9 @@ export class LlmBrain {
       isChosen: citizen.isChosen,
       memories: citizen.recentMemories,
       playerMessage,
+      goal: citizen.goal,
+      morale: citizen.morale,
+      weather: snapshot.weather,
     });
 
     if (!this.isRemoteReady()) {
@@ -362,7 +367,9 @@ export class LlmBrain {
       const systemPrompt =
         `Eres ${citizen.name}, ${ROLES[citizen.role]}${citizen.isChosen ? ' y ELEGIDO con poderes al mando de la aldea' : ''} en ${snapshot.settlementName}. ` +
         `Profesas ${RELIGIONS[citizen.religion]}, llevas ${HELD_ITEM_LABELS[citizen.heldItem]} y arma ${WEAPONS[citizen.weapon]}. ` +
-        `Tu emoción actual es ${EMOTIONS[citizen.emotion]}. Responde en español natural, expresivo y humano en 1 o 2 frases (máximo 40 palabras), sin emojis, sin comillas dobles ni markdown, apoyándote en tus recuerdos reales.`;
+        `Tu emoción actual es ${EMOTIONS[citizen.emotion]}. ` +
+        `Tu meta personal es ${LIFE_GOAL_LABELS[(citizen.goal ?? 0) as LifeGoal] ?? 'salir adelante'} y tu ánimo está ${citizen.morale >= 38 ? 'alto' : citizen.morale <= -22 ? 'bajo' : 'tranquilo'}. ` +
+        `Responde en español natural, expresivo y humano en 1 o 2 frases (máximo 40 palabras), sin emojis, sin comillas dobles ni markdown, apoyándote en tus recuerdos reales.`;
       const userPrompt =
         `Monedas: ${citizen.coin}. Fe de la aldea: ${snapshot.faith}. Saqueadores activos: ${snapshot.activeRaidCount}.\nRecuerdos recientes:\n${mems}\nEl regidor te dice: ${playerMessage}`;
 

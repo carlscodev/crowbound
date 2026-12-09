@@ -7,6 +7,7 @@ import {
   RoleId,
   SexAge,
   TownPlanId,
+  WeatherKind,
 } from '../core/constants.ts';
 import { composeAmbientSpeech, sanitizeBalloonSpeech } from '../ai/dialogueComposer.ts';
 import type { AudioCue, SpeakerSnapshot } from '../core/types.ts';
@@ -216,6 +217,9 @@ export function _pickSpeaker(
   cameraFocusY: number,
   resolveMemoryOtherName: (kind: MemoryKind, otherId: number) => string | undefined,
   audioEvents: AudioCue[],
+  weather?: WeatherKind,
+  dayTime?: number,
+  isHoliday?: boolean,
 ): SpeakerSnapshot | null {
   // Maintain active speaker until deterministic expiration tick (dismiss immediately if citizen enters house to sleep)
   if (speaker.citizenId >= 0 && tick < speaker.untilTick) {
@@ -283,11 +287,20 @@ export function _pickSpeaker(
   } else {
     const recentMem = ecs.memories.getCitizenMemories(bestId, 1, resolveMemoryOtherName)[0];
     const prevText = speaker.text;
+    const flavor = {
+      goal: ecs.mindGoal[bestId] ?? 0,
+      morale: ecs.mindMorale[bestId] ?? 0,
+      weather,
+      dayTime,
+      isHoliday,
+      tick,
+    };
     text = composeAmbientSpeech(
       (ecs.citizenIntention[bestId] ?? IntentionId.Pasear) as IntentionId,
       (ecs.citizenEmotion[bestId] ?? EmotionId.Sereno) as EmotionId,
       tick + bestId * 37,
       recentMem,
+      flavor,
     );
     if (text === prevText) {
       text = composeAmbientSpeech(
@@ -295,6 +308,7 @@ export function _pickSpeaker(
         (ecs.citizenEmotion[bestId] ?? EmotionId.Sereno) as EmotionId,
         tick + bestId * 37 + 1,
         undefined,
+        { ...flavor, salt: 2 },
       );
     }
   }
