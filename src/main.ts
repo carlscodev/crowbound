@@ -50,6 +50,15 @@ declare global {
   interface Window {
     __CROWNBOUND_QA__?: {
       getTelemetry: () => FrameTelemetrySnapshot;
+      getRenderStats: () => ReturnType<WorldRenderer['getRenderStats']>;
+      getQuality: () => ReturnType<WorldRenderer['getQuality']>;
+      getFrameCost: () => { renderCpuMs: number; loopCpuMs: number; renderCpuPeakMs: number };
+      debugSetFx: (flags: Partial<Record<'grass' | 'water' | 'weather' | 'entities' | 'shadows' | 'ridges' | 'clouds' | 'stars', boolean>>) => void;
+      debugForceScale: (scale: number) => void;
+      debugProfile: (on: boolean) => void;
+      getPhaseProfile: () => Record<string, number>;
+      debugRebuildTerrain: () => void;
+      debugEntityParts: () => { name: string; visible: boolean; children: number }[];
       getSnapshot: () => WorldSnapshot | null;
       getHudCoverageRatio: () => { hudPx: number; viewportPx: number; unobstructedPct: number };
       selectEntity: (target: SelectionTarget | null) => void;
@@ -90,6 +99,7 @@ declare global {
       teleportCitizen: (citizenId: number, wx: number, wy: number) => void;
       orderCitizenTo: (citizenId: number, wx: number, wy: number) => void;
       riverDistanceAt: (wx: number, wy: number) => number;
+      probeTile: (wx: number, wy: number) => { water: boolean; walkable: boolean };
       saveNow: () => Promise<boolean>;
       paintFloor: (floorKind: FloorTileKind, wx: number, wy: number, radius?: number) => void;
       spawnLivestock: (species: LivestockSpecies, wx: number, wy: number) => void;
@@ -1054,10 +1064,14 @@ async function boot(): Promise<void> {
   let lastNow = performance.now();
   const startNow = lastNow;
   let qaFrameTick = 0;
+  let renderCpuEma = 0;
+  let loopCpuEma = 0;
+  let renderCpuPeak = 0;
 
   const tickRenderLoop = (): void => {
     requestAnimationFrame(tickRenderLoop);
-    const now = performance.now();
+    const loopStart = performance.now();
+    const now = loopStart;
     const dtSec = Math.min(0.1, (now - lastNow) / 1000);
     lastNow = now;
 
@@ -1065,6 +1079,7 @@ async function boot(): Promise<void> {
     const focus = camera.getWorldFocus();
     audio.setListener(focus.wx, focus.wy, camera.yaw, camera.distance);
     hud.setSpaceActive(camera.isInSpace());
+    const renderStart = performance.now();
     renderer.render(
       latestSnapshot,
       camera,
@@ -1075,6 +1090,9 @@ async function boot(): Promise<void> {
       hoverWorld,
       wallPreviewCells,
     );
+    const renderMs = performance.now() - renderStart;
+    renderCpuEma = renderCpuEma === 0 ? renderMs : renderCpuEma * 0.9 + renderMs * 0.1;
+    if (renderMs > renderCpuPeak) renderCpuPeak = renderMs;
 
     const entityCount = latestSnapshot
       ? latestSnapshot.citizens.length +
@@ -1096,6 +1114,8 @@ async function boot(): Promise<void> {
 
     document.body.classList.toggle('no-blur', metrics.isBlurDegraded());
 
+    loopCpuEma = loopCpuEma === 0 ? performance.now() - loopStart : loopCpuEma * 0.9 + (performance.now() - loopStart) * 0.1;
+
     if (qaEl && ++qaFrameTick % 12 === 0) {
       const tele = metrics.getSnapshot();
       qaEl.textContent = `3D | FPS ${tele.fps} | p50 ${tele.p50FrameMs}ms | p95 ${tele.p95FrameMs}ms | DC ${tele.drawCalls} | ENT ${tele.activeEntities} | TICK ${tele.tickMs}ms`;
@@ -1105,6 +1125,20 @@ async function boot(): Promise<void> {
 
   window.__CROWNBOUND_QA__ = {
     getTelemetry: () => metrics.getSnapshot(),
+    getRenderStats: () => renderer.getRenderStats(),
+    getQuality: () => renderer.getQuality(),
+    getFrameCost: () => ({
+      renderCpuMs: Math.round(renderCpuEma * 100) / 100,
+      loopCpuMs: Math.round(loopCpuEma * 100) / 100,
+      renderCpuPeakMs: Math.round(renderCpuPeak * 100) / 100,
+    }),
+    debugSetFx: (flags: Partial<Record<'grass' | 'water' | 'weather' | 'entities' | 'shadows' | 'ridges' | 'clouds' | 'stars', boolean>>) =>
+      renderer.debugSetFx(flags),
+    debugForceScale: (scale: number) => renderer.debugForceScale(scale),
+    debugProfile: (on: boolean) => renderer.debugProfile(on),
+    getPhaseProfile: () => renderer.getPhaseProfile(),
+    debugRebuildTerrain: () => renderer.debugRebuildTerrain(),
+    debugEntityParts: () => renderer.debugEntityParts(),
     getSnapshot: () => latestSnapshot,
     getHudCoverageRatio: () => {
       const hudPx = hud.measurePersistentHudAreaPx();
@@ -1187,6 +1221,7 @@ async function boot(): Promise<void> {
       const seed = latestSnapshot?.seed ?? DEFAULT_SEED;
       return riverSignedDistance(seed, wx, wy);
     },
+    probeTile: (wx, wy) => renderer.probeTile(wx, wy),
     saveNow: async () => {
       const state = await requestSerializedState();
       await saveManager.saveAtomic(state);

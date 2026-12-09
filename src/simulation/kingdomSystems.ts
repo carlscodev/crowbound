@@ -63,6 +63,8 @@ export function stepPioneerExpedition(
 
   for (let c = 0; c < ecs.citizenCount; c++) {
     if ((ecs.citizenActive[c] ?? 0) === 0) continue;
+    // Swimmers finish the crossing first; the marching formation re-forms on the far bank.
+    if ((ecs.citizenSwimming[c] ?? 0) === 1) continue;
     const off = coupleOffsets[c % coupleOffsets.length] ?? [0, 0];
     const tx = targetX + off[0];
     const ty = targetY + off[1];

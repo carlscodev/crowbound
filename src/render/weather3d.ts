@@ -46,8 +46,8 @@ export class WeatherAndPreview3D {
   private readonly rainSeeds: Float32Array;
   private readonly maxRain: number;
 
-  constructor(isMobile = false) {
-    this.maxRain = isMobile ? RAIN_COUNT_MOBILE : RAIN_COUNT_DESKTOP;
+  constructor(isMobile = false, rainCount = isMobile ? RAIN_COUNT_MOBILE : RAIN_COUNT_DESKTOP) {
+    this.maxRain = rainCount;
     this.cloudMat = new THREE.MeshLambertMaterial({
       vertexColors: true,
       color: 0xffffff,

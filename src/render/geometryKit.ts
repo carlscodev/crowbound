@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { FloorTileKind } from '../core/constants.ts';
+import { FloorTileKind, RegionBiome } from '../core/constants.ts';
 import { hashCoords } from '../core/rng.ts';
 import type { FloorEditCell, TerrainEditCell } from '../core/types.ts';
-import { fbm2D, riverSignedDistance } from '../world/noise.ts';
+import { fbm2D, riverSignedDistance, sampleRegionBiome } from '../world/noise.ts';
 import { isRiverReclaimed } from '../world/riverReclaim.ts';
 
 export const WATER_LEVEL = -0.05;
@@ -192,14 +192,95 @@ export function isRiverReclaimedCorner(wx: number, wz: number): boolean {
 }
 
 /**
- * Deterministic continuous 3D ground height combining base biomes, river SDF,
- * organic rolling hills, AND player-sculpted mountains / flattened plateaus!
+ * The pure, position-only part of terrain: everything that is a function of
+ * (seed, worldX, worldZ) and nothing else. No edits, no reclaim, no floors.
+ *
+ * These values are expensive (a dozen fbm/simplex octaves plus the river SDF) and
+ * never change while the world seed stays the same, so `TerrainSystem3D` memoizes
+ * them across mesh rebuilds. Sampling them once per world cell instead of once per
+ * rebuild turns an 8 m camera snap from ~330 ms into a few milliseconds.
  */
-export function sampleTerrainHeight(seed: number, wx: number, wz: number): number {
-  const distOrigin = Math.hypot(wx, wz);
-  const rDist = riverSignedDistance(seed, wx, wz);
+export interface TerrainFields {
+  rDist: number;
+  elevNoise: number;
+  micro: number;
+  moisture: number;
+  forestMask: number;
+  patch: number;
+  biome: RegionBiome;
+  lava: boolean;
+  waterfall: boolean;
+}
+
+/** Reusable scratch so sampling a bundle never allocates. */
+export function createTerrainFields(): TerrainFields {
+  return {
+    rDist: 0,
+    elevNoise: 0,
+    micro: 0,
+    moisture: 0,
+    forestMask: 0,
+    patch: 0,
+    biome: RegionBiome.Meadow,
+    lava: false,
+    waterfall: false,
+  };
+}
+
+/** Fills `out` with every pure field the renderer needs for one world position. */
+export function sampleTerrainFields(
+  seed: number,
+  wx: number,
+  wz: number,
+  out: TerrainFields,
+): TerrainFields {
+  const distOrigin = Math.sqrt(wx * wx + wz * wz);
+  out.rDist = riverSignedDistance(seed, wx, wz);
+  out.elevNoise = fbm2D(seed ^ 0x1b873593, wx * 0.042, wz * 0.042, 4);
+  out.micro = (fbm2D(seed ^ 0x517cc1b7, wx * 0.22, wz * 0.22, 2) - 0.5) * 0.14;
+  out.moisture = fbm2D(seed ^ 0x85ebca6b, wx * 0.055 + 17, wz * 0.055 - 11, 2);
+  out.forestMask = fbm2D(seed ^ 0xc2b2ae35, wx * 0.072 - 9, wz * 0.072 + 23, 2);
+  out.patch = fbm2D(seed ^ 0x9e3779b1, wx * 0.16, wz * 0.16, 1);
+  out.biome = sampleRegionBiome(seed, wx, wz);
+
+  // Volcanic vents. Mirrors isNaturalLava() exactly, minus the duplicate biome scan.
+  out.lava = false;
+  if (distOrigin >= 30 && out.biome === RegionBiome.Volcanic) {
+    out.lava = fbm2D(seed ^ 0x9931f5, wx * 0.095, wz * 0.095, 2) > 0.34;
+  }
+
+  // Clifftop waterfalls. Mirrors isWaterfallTile() exactly; the four neighbour
+  // river lookups are the reason this flag is worth caching at all.
+  out.waterfall = false;
+  if (distOrigin >= 11 && out.rDist >= 0.1 && out.rDist <= 2.4 && out.elevNoise >= 0.34) {
+    const rN = riverSignedDistance(seed, wx, wz - 1.5);
+    const rS = riverSignedDistance(seed, wx, wz + 1.5);
+    const rE = riverSignedDistance(seed, wx + 1.5, wz);
+    const rW = riverSignedDistance(seed, wx - 1.5, wz);
+    out.waterfall = Math.min(rN, rS, rE, rW) < -0.15;
+  }
+  return out;
+}
+
+/**
+ * Turns cached pure fields into the final ground height, folding in river reclaim,
+ * player sculpting and sandbox floors. Kept separate from sampling so a rebuild can
+ * reuse fields it already has while still honouring live edits.
+ */
+export function composeTerrainHeight(
+  wx: number,
+  wz: number,
+  rDist: number,
+  elevNoise: number,
+  micro: number,
+): number {
+  const distOrigin = Math.sqrt(wx * wx + wz * wz);
   const reclaimed = isRiverReclaimedCorner(wx, wz);
-  const effectiveRiver = reclaimed ? Math.max(rDist, 1.45) : distOrigin < 8.4 ? Math.max(rDist, 1.4) : rDist;
+  const effectiveRiver = reclaimed
+    ? Math.max(rDist, 1.45)
+    : distOrigin < 8.4
+      ? Math.max(rDist, 1.4)
+      : rDist;
 
   let baseH: number;
   if (effectiveRiver < 0) {
@@ -207,8 +288,6 @@ export function sampleTerrainHeight(seed: number, wx: number, wz: number): numbe
     baseH = -0.08 - depthNorm * depthNorm * 0.82;
   } else {
     const bankBlend = Math.min(1, effectiveRiver / 1.35);
-    const elevNoise = fbm2D(seed ^ 0x1b873593, wx * 0.042, wz * 0.042, 4);
-    const micro = (fbm2D(seed ^ 0x517cc1b7, wx * 0.22, wz * 0.22, 2) - 0.5) * 0.14;
     const villageFlatten = Math.min(1, Math.max(0, (distOrigin - 7.5) / 6.0));
 
     let landY = 0.08 + micro * (0.45 + 0.55 * villageFlatten);
@@ -230,6 +309,17 @@ export function sampleTerrainHeight(seed: number, wx: number, wz: number): numbe
     return WATER_LEVEL + 0.12;
   }
   return h;
+}
+
+/**
+ * Deterministic continuous 3D ground height combining base biomes, river SDF,
+ * organic rolling hills, AND player-sculpted mountains / flattened plateaus!
+ */
+export function sampleTerrainHeight(seed: number, wx: number, wz: number): number {
+  const rDist = riverSignedDistance(seed, wx, wz);
+  const elevNoise = fbm2D(seed ^ 0x1b873593, wx * 0.042, wz * 0.042, 4);
+  const micro = (fbm2D(seed ^ 0x517cc1b7, wx * 0.22, wz * 0.22, 2) - 0.5) * 0.14;
+  return composeTerrainHeight(wx, wz, rDist, elevNoise, micro);
 }
 
 export function sampleWalkHeight(seed: number, wx: number, wz: number): number {

@@ -263,7 +263,7 @@ function findSwimExit(
   const ux = dx / len;
   const uy = dy / len;
   const limit = MAX_SWIM_SPAN;
-  let sawWater = false;
+  let sawWater = chunks.isWater(x, y, tick);
   for (let d = 0.5; d <= limit; d += 0.5) {
     const px = x + ux * d;
     const py = y + uy * d;
@@ -1446,7 +1446,15 @@ export function stepCitizensSimulation(
       }
       if (!chunks.isWater(cx, cy, tick)) {
         ecs.citizenSwimming[c] = 0;
-        if (!targetIsCombat && !onExpedition) ecs.citizenIntentUntil[c] = 0;
+        if (!targetIsCombat && !onExpedition) {
+          // Only drop the errand lock when the errand itself was water-bound. A real errand on the
+          // far bank survives the landing, otherwise a swimmer re-decides the tick it touches shore.
+          const errandX = ecs.citizenTargetX[c] ?? cx;
+          const errandY = ecs.citizenTargetY[c] ?? cy;
+          if (!isWalkableOrBridge(ecs, chunks, errandX, errandY, tick)) {
+            ecs.citizenIntentUntil[c] = 0;
+          }
+        }
       }
       syncCitizenHeldItem(ecs, c, isNight);
       ecs.citizenEmotion[c] = computeCitizenEmotion(ecs, c, tick);
@@ -1524,9 +1532,16 @@ export function stepCitizensSimulation(
           ecs.citizenFacing[c] = ux >= 0 ? 1 : -1;
           ecs.citizenSwimming[c] = 1;
           if (!targetIsCombat && !onExpedition) {
-            // Land the errand on the far bank, so arrival resolves over there.
-            ecs.citizenTargetX[c] = swimTarget.x;
-            ecs.citizenTargetY[c] = swimTarget.y;
+            // Land the errand a couple of metres inland, so arrival never resolves right at the shoreline.
+            const inlandX = swimTarget.x + ux * 2.6;
+            const inlandY = swimTarget.y + uy * 2.6;
+            if (isWalkableOrBridge(ecs, chunks, inlandX, inlandY, tick)) {
+              ecs.citizenTargetX[c] = inlandX;
+              ecs.citizenTargetY[c] = inlandY;
+            } else {
+              ecs.citizenTargetX[c] = swimTarget.x;
+              ecs.citizenTargetY[c] = swimTarget.y;
+            }
           }
           ecs.citizenActivity[c] = CitizenActivity.None;
           ecs.citizenAnimPhase[c] = ((ecs.citizenAnimPhase[c] ?? 0) + diveStep * 4.6) % (Math.PI * 2);
@@ -1581,7 +1596,7 @@ export function stepCitizensSimulation(
             break;
           }
         }
-        if (!slid) {
+        if (!slid && tick >= (ecs.citizenIntentUntil[c] ?? 0)) {
           const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
           ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 4.2;
           ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 4.2;
@@ -1630,7 +1645,7 @@ export function stepCitizensSimulation(
             break;
           }
         }
-        if (!slid) {
+        if (!slid && tick >= (ecs.citizenIntentUntil[c] ?? 0)) {
           const ang = nextCitizenRand(ecs, c) * Math.PI * 2;
           ecs.citizenTargetX[c] = hallPos.x + Math.cos(ang) * 3.8;
           ecs.citizenTargetY[c] = hallPos.y + Math.sin(ang) * 3.8;

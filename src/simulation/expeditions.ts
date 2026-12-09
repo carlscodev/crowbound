@@ -208,6 +208,8 @@ export function stepExpeditionsAndCarriages(
         let slot = 0;
         for (let c = 0; c < ecs.citizenCount; c++) {
           if ((ecs.citizenActive[c] ?? 0) === 1 && (ecs.citizenExpeditionId[c] ?? -1) === i) {
+            // A swimmer keeps its own stroke: formation slots wait until it is back on dry ground.
+            if ((ecs.citizenSwimming[c] ?? 0) === 1) continue;
             const ox = (slot % 2 === 0 ? -1.4 : 1.4) + (slot < 2 ? 0.5 : -0.5);
             const oy = slot < 2 ? -1.1 : 1.2;
             ecs.citizenTargetX[c] = nx + ox;

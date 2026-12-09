@@ -13,13 +13,17 @@ import {
 } from './geometryKit.ts';
 import { GrassField3D } from './grass3d.ts';
 import { PlanetGlobe3D } from './planetGlobe3d.ts';
+import {
+  QUALITY_PRESETS,
+  QualityGovernor,
+  type QualityPreset,
+  detectQualityTier,
+  probeGpuName,
+} from './quality.ts';
 import { TerrainSystem3D } from './terrain3d.ts';
 import { type WaterShader3DHandle, createWaterShader3D } from './waterShader.ts';
 import { WeatherAndPreview3D, type WallPreviewCell } from './weather3d.ts';
 import { syncRiverReclaim } from '../world/riverReclaim.ts';
-
-const DYNAMIC_LIGHT_POOL_DESKTOP = 4;
-const DYNAMIC_LIGHT_POOL_MOBILE = 3;
 
 const C_SUNRISE_SKY = new THREE.Color(0xf49d72);
 const C_SUNRISE_GOLD = new THREE.Color(0xf6c982);
@@ -98,6 +102,9 @@ export class WorldRenderer {
   private moonOrbMesh!: THREE.Mesh;
   private readonly pointLights: THREE.PointLight[] = [];
 
+  private readonly preset: QualityPreset;
+  private readonly quality: QualityGovernor;
+
   private terrain!: TerrainSystem3D;
   private grass!: GrassField3D;
   private waterShader!: WaterShader3DHandle;
@@ -129,26 +136,76 @@ export class WorldRenderer {
 
   private lastDrawCalls = 0;
   private frameCounter = 0;
+  private shadowRefreshes = 0;
   private isMobile = false;
+  private warmedUp = false;
+  private gpuName = 'unknown';
   screenWidth = 1280;
   screenHeight = 720;
+
+  constructor() {
+    this.isMobile =
+      Math.min(window.innerWidth || 1280, window.innerHeight || 720) < 620 ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+    this.gpuName = probeGpuName();
+    this.preset = QUALITY_PRESETS[detectQualityTier(this.gpuName, this.isMobile)];
+    this.quality = new QualityGovernor(this.preset, {
+      onScale: () => this.applyRenderScale(),
+      onDegrade: () => this.applyDegrade(),
+    });
+  }
+
+  /** Quality tier, live render scale and the GPU string — for the QA harness and diagnostics. */
+  getQuality(): {
+    tier: string;
+    presetTier: string;
+    scale: number;
+    dpr: number;
+    degraded: boolean;
+    gpu: string;
+    antialias: boolean;
+    shadowRes: number;
+    grassTufts: number;
+  } {
+    return {
+      tier: this.quality.tier,
+      presetTier: this.preset.tier,
+      scale: Math.round(this.quality.renderScale * 1000) / 1000,
+      dpr: Math.round(this.renderer.getPixelRatio() * 1000) / 1000,
+      degraded: this.quality.hasDegraded,
+      gpu: this.gpuName,
+      antialias: this.preset.antialias,
+      shadowRes: this.preset.shadowRes,
+      grassTufts: this.preset.grassTufts,
+    };
+  }
+
+  private applyRenderScale(): void {
+    if (!this.renderer) return;
+    const dpr = this.quality.effectiveDpr(window.devicePixelRatio || 1);
+    if (Math.abs(dpr - this.renderer.getPixelRatio()) < 0.001) return;
+    this.renderer.setPixelRatio(dpr);
+  }
+
+  private applyDegrade(): void {
+    this.renderer.shadowMap.enabled = false;
+    if (this.sunLight) this.sunLight.castShadow = false;
+    if (this.grass) this.grass.mesh.count = Math.min(this.grass.mesh.count, Math.floor(this.preset.grassTufts / 2));
+    for (let i = 1; i < this.pointLights.length; i++) this.pointLights[i]!.intensity = 0;
+    for (const ridge of this.distantRidges) ridge.visible = false;
+  }
 
   async init(mount: HTMLElement): Promise<HTMLCanvasElement> {
     this.screenWidth = Math.max(1, mount.clientWidth || window.innerWidth);
     this.screenHeight = Math.max(1, mount.clientHeight || window.innerHeight);
-    this.isMobile =
-      Math.min(this.screenWidth, this.screenHeight) < 620 ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: this.preset.antialias,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
     });
-    const largeViewport = this.screenWidth * this.screenHeight > 900_000;
-    const maxDpr = this.isMobile ? 1.0 : largeViewport ? 1.05 : 1.2;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.renderer.setPixelRatio(this.quality.effectiveDpr(window.devicePixelRatio || 1));
     this.renderer.setSize(this.screenWidth, this.screenHeight, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -172,23 +229,25 @@ export class WorldRenderer {
     this.scene.fog = this.fog;
 
     // Layered distant ridges: the valley keeps going past the playable terrain.
-    this.distantRidges.push(
-      createDistantRidge(138, 17, 12, new THREE.Color(0x6d7f74)),
-      createDistantRidge(196, 26, 17, new THREE.Color(0x71879b)),
-      createDistantRidge(268, 38, 22, new THREE.Color(0x8098ad)),
-    );
-    for (const ridge of this.distantRidges) this.scene.add(ridge);
+    if (this.preset.ridges) {
+      this.distantRidges.push(
+        createDistantRidge(138, 17, 12, new THREE.Color(0x6d7f74)),
+        createDistantRidge(196, 26, 17, new THREE.Color(0x71879b)),
+        createDistantRidge(268, 38, 22, new THREE.Color(0x8098ad)),
+      );
+      for (const ridge of this.distantRidges) this.scene.add(ridge);
+    }
 
     this.hemiLight = new THREE.HemisphereLight(0xd9ecff, 0x4b5c3e, 0.96);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfff5e0, 2.15);
     this.sunLight.castShadow = true;
-    const shadowRes = this.isMobile ? 512 : 1024;
+    const shadowRes = this.preset.shadowRes;
     this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 96;
-    const d = this.isMobile ? 22 : 26;
+    const d = this.preset.shadowExtent;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -198,7 +257,7 @@ export class WorldRenderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const poolSize = this.isMobile ? DYNAMIC_LIGHT_POOL_MOBILE : DYNAMIC_LIGHT_POOL_DESKTOP;
+    const poolSize = this.preset.dynamicLights;
     for (let i = 0; i < poolSize; i++) {
       const pl = new THREE.PointLight(0xffb454, 0, 14.0, 1.45);
       pl.castShadow = false;
@@ -223,7 +282,7 @@ export class WorldRenderer {
     this.scene.add(this.terrain.terrainMesh);
     this.scene.add(this.terrain.waterMesh);
 
-    this.grass = new GrassField3D(this.isMobile);
+    this.grass = new GrassField3D(this.preset.grassTufts, this.preset.grassSpan);
     this.scene.add(this.grass.mesh);
 
     this.architecture = new WorldArchitecture3D(grainTexture, this.isMobile);
@@ -232,7 +291,7 @@ export class WorldRenderer {
     this.entities = new LivingEntities3D(grainTexture);
     this.scene.add(this.entities.group);
 
-    this.weatherFx = new WeatherAndPreview3D(this.isMobile);
+    this.weatherFx = new WeatherAndPreview3D(this.isMobile, this.preset.rainCount);
     this.scene.add(this.weatherFx.group);
 
     this.planetGlobe = new PlanetGlobe3D(149207);
@@ -261,6 +320,132 @@ export class WorldRenderer {
     return this.lastDrawCalls;
   }
 
+  /** Perf: live renderer counters + scene inventory, hardware-independent. */
+  getRenderStats(): {
+    calls: number;
+    triangles: number;
+    points: number;
+    lines: number;
+    geometries: number;
+    textures: number;
+    programs: number;
+    pixelRatio: number;
+    drawSize: { w: number; h: number };
+    pointLights: number;
+    shadowMapSize: number;
+    terrainRebuilds: number;
+    shadowRefreshes: number;
+    terrainCalls: number;
+    terrainMs: number;
+    terrainPaints: number;
+    terrainPaintMs: number;
+    terrainGridMs: number;
+    terrainNormalsMs: number;
+    terrainWaterMs: number;
+  } {
+    const info = this.renderer.info;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    return {
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      points: info.render.points,
+      lines: info.render.lines,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      programs: info.programs?.length ?? 0,
+      pixelRatio: this.renderer.getPixelRatio(),
+      drawSize: { w: size.x, h: size.y },
+      pointLights: this.pointLights.length,
+      shadowMapSize: this.sunLight?.shadow.mapSize.x ?? 0,
+      terrainRebuilds: this.terrain?.rebuilds ?? 0,
+      shadowRefreshes: this.shadowRefreshes,
+      terrainCalls: this.terrain?.updateCalls ?? 0,
+      terrainMs: Math.round((this.terrain?.updateMs ?? 0) * 100) / 100,
+      terrainPaints: this.terrain?.paints ?? 0,
+      terrainPaintMs: Math.round((this.terrain?.paintMs ?? 0) * 100) / 100,
+      terrainGridMs: Math.round((this.terrain?.rebuildGridMs ?? 0) * 10) / 10,
+      terrainNormalsMs: Math.round((this.terrain?.rebuildNormalsMs ?? 0) * 10) / 10,
+      terrainWaterMs: Math.round((this.terrain?.rebuildWaterMs ?? 0) * 10) / 10,
+    };
+  }
+
+  /** QA probe: what the visual chunk field thinks a world point is. */
+  probeTile(wx: number, wy: number): { water: boolean; walkable: boolean } {
+    const chunks = this.visualChunks;
+    if (!chunks) return { water: false, walkable: true };
+    return { water: chunks.isWater(wx, wy, 0), walkable: chunks.isWalkable(wx, wy, 0) };
+  }
+
+  private readonly fxOff = {
+    grass: false,
+    water: false,
+    weather: false,
+    entities: false,
+    shadows: false,
+    ridges: false,
+    clouds: false,
+    stars: false,
+  };
+
+  /** Perf lab: force a full terrain geometry rebuild on the next frame. */
+  debugRebuildTerrain(): void {
+    this.terrain.debugInvalidateGeometry();
+  }
+
+  /** Perf lab: isolate scene subsystems to attribute cost. Not used by gameplay. */
+  debugSetFx(flags: Partial<Record<'grass' | 'water' | 'weather' | 'entities' | 'shadows' | 'ridges' | 'clouds' | 'stars', boolean>>): void {
+    Object.assign(this.fxOff, flags);
+  }
+
+  private profilePhases = false;
+  private readonly phaseMs = new Map<string, number>();
+  private phaseMarkTs = 0;
+  private phaseFrames = 0;
+
+  /** Perf lab: per-phase wall time inside render(), averaged per frame. */
+  debugProfile(on: boolean): void {
+    this.profilePhases = on;
+    this.phaseMs.clear();
+    this.phaseFrames = 0;
+    this.phaseMarkTs = performance.now();
+  }
+
+  getPhaseProfile(): Record<string, number> {
+    const out: Record<string, number> = {};
+    const frames = Math.max(1, this.phaseFrames);
+    for (const [name, ms] of this.phaseMs) out[name] = Math.round((ms / frames) * 100) / 100;
+    return out;
+  }
+
+  private markPhase(name: string): void {
+    if (!this.profilePhases) return;
+    const now = performance.now();
+    // "Lap" semantics: the time just spent goes to the phase that just finished.
+    this.phaseMs.set(name, (this.phaseMs.get(name) ?? 0) + (now - this.phaseMarkTs));
+    this.phaseMarkTs = now;
+  }
+
+  /** Reset the lap clock without recording anything (frame start / frame end). */
+  private resetPhaseClock(): void {
+    if (!this.profilePhases) return;
+    this.phaseMarkTs = performance.now();
+  }
+
+  /** Perf lab: pin the pixel ratio, bypassing the governor, to measure fill scaling. */
+  debugForceScale(scale: number): void {
+    this.quality.lockScale(scale);
+    this.applyRenderScale();
+  }
+
+  /** Perf lab: pin the marine/entity/prop child groups individually. */
+  debugEntityParts(): { name: string; visible: boolean; children: number }[] {
+    return this.entities.group.children.map((c) => ({
+      name: c.name || c.type,
+      visible: c.visible,
+      children: c.children.length,
+    }));
+  }
+
   render(
     snapshot: WorldSnapshot | null,
     camera: DioramaCamera,
@@ -272,6 +457,7 @@ export class WorldRenderer {
     wallPreviewCells?: readonly WallPreviewCell[],
   ): void {
     camera.setAspect(this.screenWidth, this.screenHeight);
+    this.resetPhaseClock();
 
     if (!snapshot) {
       this.renderer.render(this.scene, camera.threeCamera);
@@ -393,6 +579,7 @@ export class WorldRenderer {
     this.hemiLight.intensity = Math.max(0.76, (1.06 - nf * 0.24) * (1 - wInt * 0.18)) + flash * 0.7;
 
     // Update JordGlob 3D Earth-like Planet Sphere + Cloud Layer + Atmosphere + Deep-Space Starfield!
+    this.markPhase('lighting');
     this.planetGlobe.update(
       snapshot.seed,
       camera.targetX,
@@ -402,6 +589,7 @@ export class WorldRenderer {
       nf,
       this.sunDirVec,
     );
+    this.markPhase('planet');
 
     // Progressive Layered LOD: outer space disables ALL flat local terrain/entities/ridges/shadows (~6 draw calls = 60 FPS!)
     this.terrain.terrainMesh.visible = showLocalWorld;
@@ -423,12 +611,15 @@ export class WorldRenderer {
 
     if (showLocalWorld) {
       // 1. Update sculpted 3D terrain, water channel & swaying green grass field (using O(1) height lookup!)
+      this.markPhase('visibility');
       terrainChanged = this.terrain.update(camera.targetX, camera.targetZ, snapshot);
       this.terrain.waterMesh.visible = (this.terrain.waterMesh.geometry.index?.count ?? 0) > 0;
+      this.markPhase('terrain');
 
       if (showGrass) {
         this.grass.update(camera.targetX, camera.targetZ, snapshot, elapsedSec, fastH);
       }
+      this.markPhase('grass');
 
       // 2. Pack real-time physical water contact ripples for the 3D water shader
       const rippleCount = Math.min(MAX_WATER_RIPPLES, snapshot.waterRipples.length);
@@ -450,6 +641,7 @@ export class WorldRenderer {
         this.ripplesScratch,
         rippleCount,
       );
+      this.markPhase('water');
 
       // 3. Update 3D connected walls, growing houses, medieval lanterns & GPU-wind forests
       // Strictly clamp nature props inside the 52x52 rendered terrain mesh so zero rocks/trees ever float past edges!
@@ -471,6 +663,7 @@ export class WorldRenderer {
         elapsedSec,
         fastH,
       );
+      this.markPhase('buildings');
 
       // 4. Update 60 FPS interpolated 3D citizens, raiders, animals, carriages, items, arrows & fire halos
       this.dynamicLightsScratch.length = 0;
@@ -488,6 +681,7 @@ export class WorldRenderer {
           fastWalkH,
         );
       }
+      this.markPhase('entities');
 
       const fireBoost = 0.78 + nf * 1.65 + wInt * 0.28;
       const flick = 0.94 + Math.sin(elapsedSec * 12.5) * 0.06;
@@ -516,10 +710,12 @@ export class WorldRenderer {
         fastH,
         wallPreviewCells,
       );
+      this.markPhase('weather');
 
-      // 6. Refresh 3D shadow map on geometry edits or cleanly at smooth cadence for moving entities
-      if (terrainChanged || bldChanged || propsChanged || this.frameCounter % 18 === 0) {
+      // 6. Refresh 3D shadow map on geometry edits or cleanly at a tier-dependent cadence for moving entities
+      if (terrainChanged || bldChanged || propsChanged || this.frameCounter % this.preset.shadowCadence === 0) {
         this.renderer.shadowMap.needsUpdate = true;
+        this.shadowRefreshes++;
       }
     } else {
       this.terrain.waterMesh.visible = false;
@@ -529,9 +725,45 @@ export class WorldRenderer {
     }
     this.frameCounter++;
 
+    this.markPhase('prep');
+    // Adaptive quality: one sample per real frame; the governor decides when to change.
+    this.quality.sample(dtSec * 1000, performance.now());
+    this.markPhase('quality');
+
+    // One-time shader warm-up: link every program the visible scene needs *before* the
+    // animation is running, so the first seconds read as motion instead of compile stalls.
+    if (!this.warmedUp && showLocalWorld) {
+      this.warmedUp = true;
+      this.renderer.compile(this.scene, camera.threeCamera);
+    }
+
+    // Perf lab overrides (no effect in normal play: all flags false).
+    if (this.fxOff.grass) this.grass.mesh.visible = false;
+    if (this.fxOff.water) this.terrain.waterMesh.visible = false;
+    if (this.fxOff.weather) this.weatherFx.group.visible = false;
+    if (this.fxOff.entities) this.entities.group.visible = false;
+    if (this.fxOff.ridges) for (const r of this.distantRidges) r.visible = false;
+    if (this.fxOff.stars) this.planetGlobe.starfield.visible = false;
+    if (this.fxOff.clouds) for (const child of this.planetGlobe.group.children) child.visible = false;
+    if (this.fxOff.shadows) {
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+    } else if (!this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
     // Single-pass direct WebGL2 MSAA render (no multi-pass EffectComposer stall!)
     this.renderer.info.reset();
+    this.markPhase('fx');
     this.renderer.render(this.scene, camera.threeCamera);
+    this.markPhase('draw');
+    // Stop the clock here: the gap to the next frame is vsync idle, not render cost.
+    if (this.profilePhases) {
+      this.phaseFrames++;
+      this.resetPhaseClock();
+    }
     this.lastDrawCalls = this.renderer.info.render.calls;
 
     if (!showEntities) {
